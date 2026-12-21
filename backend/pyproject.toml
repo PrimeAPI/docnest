@@ -28,7 +28,7 @@ dependencies = [
     "supervisor>=4.2",
     "pillow>=10",
     "reportlab>=4.2",
-    "pyzipper>=0.3.6,<0.4",
+    "pyzipper>=0.4,<0.5",
 ]
 
 [dependency-groups]
