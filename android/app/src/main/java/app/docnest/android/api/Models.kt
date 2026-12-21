@@ -89,6 +89,35 @@ data class Folder(
     @SerialName("parent_id") val parentId: Int? = null,
     val path: String,
     @SerialName("document_count") val documentCount: Int = 0,
+    val color: String = "slate",
+)
+
+@Serializable
+data class Choice(val id: Int, val name: String, @SerialName("document_count") val documentCount: Int = 0)
+
+@Serializable
+data class QueueItem(
+    val id: Int,
+    @SerialName("document_id") val documentId: String,
+    val title: String,
+    val state: String,
+    val phase: String = "",
+    val stage: String = "",
+    val step: Int = 0,
+    val steps: Int = 0,
+    val outcome: String = "",
+    val error: String = "",
+    @SerialName("created_at") val createdAt: String = "",
+    @SerialName("finished_at") val finishedAt: String? = null,
+    @SerialName("duration_seconds") val durationSeconds: Double? = null,
+)
+
+@Serializable
+data class Queue(
+    val running: List<QueueItem> = emptyList(),
+    val queued: List<QueueItem> = emptyList(),
+    @SerialName("queued_total") val queuedTotal: Int = 0,
+    val history: List<QueueItem> = emptyList(),
 )
 
 @Serializable

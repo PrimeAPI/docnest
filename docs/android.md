@@ -14,11 +14,15 @@ Updates are installed the same way. They keep the pairing because every release 
 
 ## Using it
 
-- **Inbox**: each new document with DocNest's proposed folder. **Approve** files it and marks it done. **Other folder** files it somewhere else, and **✕** rejects the proposal. The ⋮ menu can approve and keep the document as a to-do.
+- **Inbox**: each new document shows its date, sender and type, so you can check them at a glance, plus the folder DocNest suggests and why. **Approve** files it there and marks it done. **Edit** corrects the title, date, sender (a known one or a new one) and type. Without a suggestion, **Choose folder** files it, and **✓** marks it done where it is. The ⋮ menu can reject the suggestion, keep the document as a to-do, or approve and keep it as a to-do. A banner shows while documents are still being processed.
 - **Todos**: tick a document off, with Undo.
-- **Folders** and **Search**: full-text search with filters Inbox / Todo / Important.
-- **Document**: pinch to zoom, star, share to another app, print, move, change status.
+- **Folders**: in the web app's colors. Sort by date added, document date or name, either direction. **Upload** picks files from the phone into the folder you are in. Long-press a document to select several, then move, share, save to the device, mark done or todo, send back to the inbox, or star them.
+- **Search**: the round button at the bottom right of Inbox, Todos and Folders opens full-text search with filters Inbox / Todo / Important.
+- **Document**: pinch to zoom, star, share to another app, print, move, change status, **Edit details**.
+- **Processing**: Settings → Processing (or the inbox banner) shows what is processing, waiting and recently finished, like the web app's queue.
 - **Share to DocNest** from any app (PDFs and images). Several photos can be combined into one document. Uploaded documents go through the normal processing and appear in the inbox.
+
+**Save to device** is the one way a document ends up stored on the phone: it writes the PDFs into a folder you pick, as a download from the web app would. Everything else stays in memory only.
 
 ## Build
 

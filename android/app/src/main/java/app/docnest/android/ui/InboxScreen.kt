@@ -26,6 +26,9 @@ import androidx.compose.material.icons.outlined.CreateNewFolder
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Inbox
 import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -99,6 +102,7 @@ fun InboxScreen(padding: PaddingValues) {
     val inbox = rememberLoad(nav.version) { api.inbox() }
     val items = remember { mutableStateListOf<InboxItem>() }
     var picking by remember { mutableStateOf<InboxItem?>(null) }
+    var editing by remember { mutableStateOf<InboxItem?>(null) }
     LaunchedEffect(inbox.data) { inbox.data?.let { items.clear(); items.addAll(it.items) } }
 
     fun decide(item: InboxItem, filing: Filing) {
@@ -151,6 +155,7 @@ fun InboxScreen(padding: PaddingValues) {
             }
             LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 16.dp))
         }
+        ProcessingBanner()
         PullToRefreshBox(isRefreshing = inbox.loading && inbox.data != null, onRefresh = { nav.changed() }) {
             when {
                 inbox.data == null && inbox.error != null -> ErrorState(inbox.error, inbox.reload)
@@ -168,7 +173,7 @@ fun InboxScreen(padding: PaddingValues) {
                 }
                 else -> LazyColumn(
                     Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 24.dp),
+                    contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 88.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     items(items, key = { it.document.id }) { item ->
@@ -177,12 +182,23 @@ fun InboxScreen(padding: PaddingValues) {
                             onOpen = { nav.open(Route.Document(item.document.id, item.document.title)) },
                             onDecide = { decide(item, it) },
                             onPick = { picking = item },
+                            onEdit = { editing = item },
                             modifier = Modifier.animateItem(),
                         )
                     }
                 }
             }
         }
+    }
+
+    editing?.let { item ->
+        val d = item.document
+        EditSheet(
+            d.id,
+            Facts(d.title, d.documentDate, d.correspondent, d.documentType),
+            onDismiss = { editing = null },
+            onSaved = { editing = null; nav.changed(); nav.toast(it) },
+        )
     }
 
     picking?.let { item ->
@@ -204,6 +220,7 @@ private fun InboxCard(
     onOpen: () -> Unit,
     onDecide: (Filing) -> Unit,
     onPick: () -> Unit,
+    onEdit: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val doc = item.document
@@ -216,7 +233,7 @@ private fun InboxCard(
     ) {
         Column(Modifier.padding(14.dp)) {
             Row(Modifier.clickable(onClick = onOpen)) {
-                Thumb(doc.id, width = 60.dp, height = 80.dp, enabled = !doc.processing)
+                Thumb(doc.id, width = 72.dp, height = 96.dp, enabled = !doc.processing)
                 Spacer(Modifier.width(14.dp))
                 Column(Modifier.weight(1f)) {
                     Text(
@@ -226,16 +243,15 @@ private fun InboxCard(
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    val sub = doc.subtitle()
-                    if (sub.isNotEmpty()) {
-                        Text(sub, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                    doc.documentType?.let {
-                        Text(it.name, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
-                    }
+                    Spacer(Modifier.height(6.dp))
                     when {
                         doc.processing -> Text("Processing…", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
                         doc.failed -> Text("Processing failed", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.error)
+                        else -> {
+                            Fact("Date", formatDate(doc.documentDate))
+                            Fact("From", doc.correspondent?.name)
+                            Fact("Type", doc.documentType?.name)
+                        }
                     }
                 }
                 Column {
@@ -246,50 +262,104 @@ private fun InboxCard(
                                 text = { Text("Approve and keep as todo") },
                                 onClick = { menu = false; onDecide(Filing.Approve("todo")) },
                             )
+                            DropdownMenuItem(text = { Text("Reject suggestion") }, onClick = { menu = false; onDecide(Filing.Reject) })
                         }
                         DropdownMenuItem(text = { Text("Mark as todo") }, onClick = { menu = false; onDecide(Filing.Status("todo")) })
-                        DropdownMenuItem(text = { Text("Mark as done") }, onClick = { menu = false; onDecide(Filing.Status("done")) })
+                        DropdownMenuItem(
+                            text = { Text(if (doc.folder == null) "Done, without folder" else "Done, keep in ${doc.folder.name}") },
+                            onClick = { menu = false; onDecide(Filing.Status("done")) },
+                        )
                     }
                 }
             }
             Spacer(Modifier.height(12.dp))
             if (suggestion != null) {
                 SuggestionBox(suggestion)
-                Spacer(Modifier.height(12.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = { onDecide(Filing.Approve("done")) }, Modifier.weight(1.2f), contentPadding = ButtonDefaults.ButtonWithIconContentPadding) {
-                        Icon(Icons.Outlined.Check, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Approve")
-                    }
-                    OutlinedButton(onClick = onPick, Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 8.dp)) {
-                        Text("Other folder", maxLines = 1)
-                    }
-                    OutlinedButton(onClick = { onDecide(Filing.Reject) }, contentPadding = PaddingValues(horizontal = 12.dp)) {
-                        Icon(Icons.Outlined.Close, "Reject suggestion", Modifier.size(18.dp))
-                    }
-                }
             } else {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Outlined.Folder, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     Spacer(Modifier.width(6.dp))
                     Text(
-                        doc.folder?.path ?: if (doc.processing) "Folder is suggested after processing" else "No folder yet",
+                        doc.folder?.path ?: if (doc.processing) "A folder is suggested after processing" else "No folder suggested",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                Spacer(Modifier.height(12.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = onPick, Modifier.weight(1f)) {
-                        Icon(Icons.AutoMirrored.Outlined.DriveFileMove, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp))
-                        Text(if (doc.folder == null) "Choose folder" else "Move")
+            }
+            Spacer(Modifier.height(12.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (suggestion != null) {
+                    Button(onClick = { onDecide(Filing.Approve("done")) }, Modifier.weight(1f), contentPadding = ButtonDefaults.ButtonWithIconContentPadding) {
+                        Icon(Icons.Outlined.Check, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Approve")
                     }
-                    OutlinedButton(onClick = { onDecide(Filing.Status("done")) }, Modifier.weight(1f)) {
-                        Icon(Icons.Outlined.Check, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Done")
+                } else {
+                    Button(onClick = onPick, Modifier.weight(1f), contentPadding = ButtonDefaults.ButtonWithIconContentPadding) {
+                        Icon(Icons.AutoMirrored.Outlined.DriveFileMove, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp))
+                        Text(if (doc.folder == null) "Choose folder" else "Move", maxLines = 1)
+                    }
+                }
+                OutlinedButton(onClick = onEdit, enabled = !doc.processing, contentPadding = PaddingValues(horizontal = 14.dp)) {
+                    Icon(Icons.Outlined.Edit, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Edit")
+                }
+                if (suggestion != null) {
+                    OutlinedButton(onClick = onPick, contentPadding = PaddingValues(horizontal = 12.dp)) {
+                        Icon(Icons.AutoMirrored.Outlined.DriveFileMove, "Other folder", Modifier.size(18.dp))
+                    }
+                } else {
+                    OutlinedButton(onClick = { onDecide(Filing.Status("done")) }, contentPadding = PaddingValues(horizontal = 12.dp)) {
+                        Icon(Icons.Outlined.Check, "Done", Modifier.size(18.dp))
                     }
                 }
             }
+        }
+    }
+}
+
+/** "Date  12 Dec 2026", or a visible gap when DocNest found nothing. */
+@Composable
+private fun Fact(label: String, value: String?) {
+    Row(Modifier.padding(vertical = 1.dp)) {
+        Text(label, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.width(48.dp))
+        Text(
+            value ?: "not found",
+            style = MaterialTheme.typography.bodyMedium,
+            fontStyle = if (value == null) FontStyle.Italic else FontStyle.Normal,
+            color = if (value == null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+/** "2 documents are being processed" (or failed); opens the processing queue. */
+@Composable
+fun ProcessingBanner() {
+    val nav = LocalNav.current
+    val c = nav.counts ?: return
+    if (c.processing == 0 && c.failed == 0) return
+    Surface(
+        color = if (c.failed > 0 && c.processing == 0) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.secondaryContainer,
+        shape = RoundedCornerShape(12.dp),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp).clickable { nav.open(Route.Processing) },
+    ) {
+        Row(Modifier.padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (c.processing > 0) {
+                androidx.compose.material3.CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+            } else {
+                Icon(Icons.Outlined.ErrorOutline, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.error)
+            }
+            Spacer(Modifier.width(12.dp))
+            Text(
+                listOfNotNull(
+                    c.processing.takeIf { it > 0 }?.let { if (it == 1) "1 document is being processed" else "$it documents are being processed" },
+                    c.failed.takeIf { it > 0 }?.let { "$it failed" },
+                ).joinToString(" · "),
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.weight(1f),
+            )
+            Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null)
         }
     }
 }

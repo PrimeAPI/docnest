@@ -122,3 +122,36 @@ fun printPdf(context: Context, title: String, bytes: ByteArray, pages: Int) {
         null,
     )
 }
+
+/** Opens the system share sheet for PDFs held in memory (title, bytes). DocNest itself is left out. */
+fun sharePdfs(context: android.content.Context, files: List<Pair<String, ByteArray>>) {
+    if (files.isEmpty()) return
+    val uris = files.map { (title, bytes) -> MemoryFiles.offer(context, pdfName(title), bytes) }
+    val send = if (uris.size == 1) {
+        android.content.Intent(android.content.Intent.ACTION_SEND).putExtra(android.content.Intent.EXTRA_STREAM, uris[0])
+            .putExtra(android.content.Intent.EXTRA_SUBJECT, files[0].first)
+    } else {
+        android.content.Intent(android.content.Intent.ACTION_SEND_MULTIPLE)
+            .putParcelableArrayListExtra(android.content.Intent.EXTRA_STREAM, ArrayList(uris))
+    }.apply {
+        type = "application/pdf"
+        clipData = android.content.ClipData.newRawUri("", uris[0]).also { c -> uris.drop(1).forEach { c.addItem(android.content.ClipData.Item(it)) } }
+        addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    }
+    val chooser = android.content.Intent.createChooser(send, if (uris.size == 1) "Share document" else "Share ${uris.size} documents")
+        .putExtra(android.content.Intent.EXTRA_EXCLUDE_COMPONENTS, arrayOf(android.content.ComponentName(context, app.docnest.android.MainActivity::class.java)))
+    context.startActivity(chooser)
+}
+
+/** Writes the PDFs into a folder the user picked in the system dialog: a deliberate export, like a download on the web. */
+fun savePdfs(context: Context, tree: Uri, files: List<Pair<String, ByteArray>>) {
+    val resolver = context.contentResolver
+    val dir = android.provider.DocumentsContract.buildDocumentUriUsingTree(
+        tree, android.provider.DocumentsContract.getTreeDocumentId(tree),
+    )
+    for ((title, bytes) in files) {
+        val file = android.provider.DocumentsContract.createDocument(resolver, dir, "application/pdf", pdfName(title))
+            ?: throw java.io.IOException("Could not create ${pdfName(title)}")
+        resolver.openOutputStream(file)!!.use { it.write(bytes) }
+    }
+}

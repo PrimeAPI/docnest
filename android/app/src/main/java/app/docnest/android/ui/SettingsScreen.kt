@@ -15,6 +15,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.outlined.Dns
 import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material.icons.outlined.Logout
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Shield
@@ -67,6 +68,7 @@ fun SettingsScreen() {
             Item(Icons.Outlined.Dns, "DocNest", Uri.parse(phase.server).host ?: phase.server)
             Item(Icons.Outlined.Smartphone, "This phone", phase.deviceName)
             HorizontalDivider(Modifier.padding(vertical = 8.dp))
+            Item(Icons.Outlined.Sync, "Processing", "Documents DocNest is reading right now, and recent results.") { nav.open(Route.Processing) }
             Item(Icons.Outlined.Lock, "Lock now", "DocNest also locks itself a minute after you leave it.") { session.lock() }
             Item(Icons.Outlined.Logout, "Unpair this phone", "Signs this phone out of DocNest.", tint = MaterialTheme.colorScheme.error) {
                 confirmUnpair = true

@@ -20,6 +20,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -36,6 +37,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
@@ -185,10 +187,22 @@ fun DocumentRow(
     doc: DocumentItem,
     modifier: Modifier = Modifier,
     showFolder: Boolean = true,
+    selected: Boolean = false,
     trailing: @Composable (() -> Unit)? = null,
 ) {
-    Row(modifier.padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-        Thumb(doc.id, width = 44.dp, height = 58.dp, enabled = !doc.processing)
+    Row(
+        modifier
+            .background(if (selected) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent)
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (selected) {
+            Box(Modifier.size(width = 44.dp, height = 58.dp), contentAlignment = Alignment.Center) {
+                Icon(Icons.Rounded.CheckCircle, "Selected", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(32.dp))
+            }
+        } else {
+            Thumb(doc.id, width = 44.dp, height = 58.dp, enabled = !doc.processing)
+        }
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -277,3 +291,14 @@ fun Loading() {
 @Composable
 fun ErrorState(message: String, retry: () -> Unit) =
     CenterMessage("Could not load", message, Icons.Outlined.ErrorOutline, "Try again" to retry)
+
+
+/** The folder colors of the web app (Tailwind 400/500 shades, as its folder icons use). */
+fun folderColor(name: String?): Color = Color(
+    when (name) {
+        "red" -> 0xFFEF4444; "orange" -> 0xFFF97316; "amber" -> 0xFFF59E0B; "lime" -> 0xFF84CC16
+        "emerald" -> 0xFF10B981; "teal" -> 0xFF14B8A6; "sky" -> 0xFF0EA5E9; "indigo" -> 0xFF6366F1
+        "violet" -> 0xFF8B5CF6; "pink" -> 0xFFEC4899
+        else -> 0xFF94A3B8 // slate
+    },
+)

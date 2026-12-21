@@ -114,7 +114,7 @@ fun UploadScreen() {
     val files = remember(session.pendingShare) { session.pendingShare.map { describe(context.contentResolver, it) } }
     val images = files.filterNot { it.isPdf }
     var combine by remember { mutableStateOf(true) }
-    var folder by remember { mutableStateOf<Pair<Int, String>?>(null) }
+    var folder by remember { mutableStateOf(session.pendingFolder) }
     var picking by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var progress by remember { mutableStateOf("") }
@@ -123,6 +123,7 @@ fun UploadScreen() {
 
     fun close() {
         session.pendingShare = emptyList()
+        session.pendingFolder = null
         nav.back()
     }
 

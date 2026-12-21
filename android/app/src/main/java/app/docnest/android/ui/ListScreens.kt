@@ -1,6 +1,28 @@
 package app.docnest.android.ui
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.material.icons.automirrored.outlined.DriveFileMove
+import androidx.compose.material.icons.automirrored.outlined.Sort
+import androidx.compose.material.icons.outlined.ArrowDownward
+import androidx.compose.material.icons.outlined.ArrowUpward
+import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Inbox
+import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.SelectAll
+import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.outlined.TaskAlt
+import androidx.compose.material.icons.outlined.UploadFile
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.StarBorder
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -182,66 +204,216 @@ private fun LoadMore(state: LazyListState, paged: Paged) {
 
 // --- Folders -----------------------------------------------------------------------------------------
 
-@OptIn(ExperimentalMaterial3Api::class)
+/** How documents in a folder are ordered: the API's sort value and its label. */
+private enum class SortBy(val key: String, val label: String) {
+    Uploaded("uploaded", "Date added"),
+    Date("date", "Document date"),
+    Title("title", "Name"),
+}
+
+// Kept while the app runs, for every folder
+private var sortBy by mutableStateOf(SortBy.Uploaded)
+private var sortDescending by mutableStateOf(true)
+
+@OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
-fun FoldersScreen(padding: PaddingValues, places: MutableList<Place>) {
+fun FoldersScreen(padding: PaddingValues, places: MutableList<Place>, selecting: androidx.compose.runtime.MutableState<Boolean>) {
     val api = LocalApi.current
     val nav = LocalNav.current
     val session = LocalSession.current
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val scope = rememberCoroutineScope()
     val folders = rememberLoad(nav.version) { api.folders() }
     val place = places.lastOrNull() ?: Place.Top
     val all = folders.data.orEmpty()
-    val children = all.filter { it.parentId == (place as? Place.In)?.folder?.id }.sortedBy { it.name.lowercase() }
-    val paged = remember(place) {
+    val children = when (place) {
+        Place.Unfiled -> emptyList() // only documents here; the folders are one level up
+        else -> all.filter { it.parentId == (place as? Place.In)?.folder?.id }.sortedBy { it.name.lowercase() }
+    }
+    val sort = (if (sortDescending) "-" else "") + sortBy.key
+    val paged = remember(place, sort) {
         Paged { page ->
             when (place) {
                 Place.Top -> DocumentPage(emptyList(), 0, 1, 30)
-                Place.Unfiled -> api.documents(unfiled = true, page = page)
-                is Place.In -> api.documents(folder = place.folder.id, page = page)
+                Place.Unfiled -> api.documents(unfiled = true, sort = sort, page = page)
+                is Place.In -> api.documents(folder = place.folder.id, sort = sort, page = page)
             }
         }
     }
-    LaunchedEffect(place, nav.version) { paged.reset(session) }
+    LaunchedEffect(place, sort, nav.version) { paged.reset(session) }
     val list = rememberLazyListState()
     LoadMore(list, paged)
 
+    // Selecting documents for a bulk action (long press to start)
+    val selected = remember(place) { mutableStateListOf<String>() }
+    LaunchedEffect(selected.size) { selecting.value = selected.isNotEmpty() }
+    androidx.compose.runtime.DisposableEffect(Unit) { onDispose { selecting.value = false } }
+    androidx.activity.compose.BackHandler(enabled = selected.isNotEmpty()) { selected.clear() }
+    var sortMenu by remember { mutableStateOf(false) }
+    var moreMenu by remember { mutableStateOf(false) }
+    var moving by remember { mutableStateOf(false) }
+    var busy by remember { mutableStateOf(false) }
+
+    val pickFiles = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.OpenMultipleDocuments(),
+    ) { uris ->
+        if (uris.isNotEmpty()) {
+            session.pendingFolder = (place as? Place.In)?.folder?.let { it.id to it.path }
+            session.pendingShare = uris
+        }
+    }
+
+    fun bulk(action: String, folderId: Int? = null, message: (Int) -> String) {
+        val ids = selected.toList()
+        busy = true
+        scope.launch {
+            session.attempt { api.bulk(ids, action, folderId) }
+                .onSuccess { selected.clear(); nav.changed(); nav.toast(message(ids.size)) }
+                .onFailure { nav.toast(it.userMessage()) }
+            busy = false
+        }
+    }
+
+    fun shareSelected() {
+        val docs = paged.items.filter { it.id in selected }
+        busy = true
+        scope.launch {
+            session.attempt { docs.map { it.title to api.pdf(it.id) } }
+                .onSuccess { app.docnest.android.share.sharePdfs(context, it) }
+                .onFailure { nav.toast(it.userMessage()) }
+            busy = false
+        }
+    }
+
+    fun docs(n: Int) = if (n == 1) "1 document" else "$n documents"
+
+    val pickTarget = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.OpenDocumentTree(),
+    ) { tree ->
+        val chosen = paged.items.filter { it.id in selected }
+        if (tree == null || chosen.isEmpty()) return@rememberLauncherForActivityResult
+        busy = true
+        scope.launch {
+            session.attempt {
+                val files = chosen.map { it.title to api.pdf(it.id) }
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    app.docnest.android.share.savePdfs(context, tree, files)
+                }
+            }
+                .onSuccess { selected.clear(); nav.toast("${docs(chosen.size)} saved") }
+                .onFailure { nav.toast(it.userMessage()) }
+            busy = false
+        }
+    }
+
     Column(Modifier.fillMaxSize().padding(bottom = padding.calculateBottomPadding())) {
-        TopAppBar(
-            title = {
-                Column {
-                    Text(
-                        when (place) {
-                            Place.Top -> "Folders"
-                            Place.Unfiled -> "Without folder"
-                            is Place.In -> place.folder.name
-                        },
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    (place as? Place.In)?.folder?.path?.takeIf { "/" in it }?.let {
-                        Text(it.substringBeforeLast(" / "), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (selected.isNotEmpty()) {
+            TopAppBar(
+                title = { Text("${selected.size} selected") },
+                navigationIcon = { IconButton(onClick = { selected.clear() }) { Icon(Icons.Outlined.Close, "Cancel selection") } },
+                actions = {
+                    IconButton(onClick = { selected.clear(); selected.addAll(paged.items.map { it.id }) }, enabled = !busy) {
+                        Icon(Icons.Outlined.SelectAll, "Select all")
                     }
-                }
-            },
-            navigationIcon = {
-                if (places.isNotEmpty()) IconButton(onClick = { places.removeAt(places.lastIndex) }) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back")
-                }
-            },
-        )
+                    IconButton(onClick = { moving = true }, enabled = !busy) { Icon(Icons.AutoMirrored.Outlined.DriveFileMove, "Move") }
+                    IconButton(onClick = ::shareSelected, enabled = !busy) { Icon(Icons.Outlined.Share, "Share") }
+                    IconButton(onClick = { moreMenu = true }, enabled = !busy) { Icon(Icons.Outlined.MoreVert, "More") }
+                    DropdownMenu(expanded = moreMenu, onDismissRequest = { moreMenu = false }) {
+                        DropdownMenuItem(
+                            text = { Text("Save to device") },
+                            leadingIcon = { Icon(Icons.Outlined.Download, null) },
+                            onClick = { moreMenu = false; pickTarget.launch(null) },
+                        )
+                        listOf(
+                            Triple("status_done", "Mark as done", Icons.Outlined.TaskAlt) to { n: Int -> "${docs(n)} done" },
+                            Triple("status_todo", "Mark as todo", Icons.Outlined.CheckBox) to { n: Int -> "${docs(n)} moved to todos" },
+                            Triple("status_new", "Back to inbox", Icons.Outlined.Inbox) to { n: Int -> "${docs(n)} back in the inbox" },
+                            Triple("important", "Mark important", Icons.Rounded.Star) to { n: Int -> "${docs(n)} marked important" },
+                            Triple("unimportant", "Not important", Icons.Rounded.StarBorder) to { n: Int -> "${docs(n)} no longer important" },
+                        ).forEach { (item, message) ->
+                            DropdownMenuItem(
+                                text = { Text(item.second) },
+                                leadingIcon = { Icon(item.third, null) },
+                                onClick = { moreMenu = false; bulk(item.first, message = message) },
+                            )
+                        }
+                    }
+                },
+            )
+        } else {
+            TopAppBar(
+                title = {
+                    Column {
+                        Text(
+                            when (place) {
+                                Place.Top -> "Folders"
+                                Place.Unfiled -> "Without folder"
+                                is Place.In -> place.folder.name
+                            },
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        (place as? Place.In)?.folder?.path?.takeIf { "/" in it }?.let {
+                            Text(it.substringBeforeLast(" / "), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                },
+                navigationIcon = {
+                    if (places.isNotEmpty()) IconButton(onClick = { places.removeAt(places.lastIndex) }) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back")
+                    }
+                },
+                actions = {
+                    IconButton(onClick = { pickFiles.launch(arrayOf("application/pdf", "image/*")) }) {
+                        Icon(Icons.Outlined.UploadFile, if (place is Place.In) "Upload to this folder" else "Upload")
+                    }
+                    if (place != Place.Top) {
+                        IconButton(onClick = { sortMenu = true }) { Icon(Icons.AutoMirrored.Outlined.Sort, "Sort") }
+                        DropdownMenu(expanded = sortMenu, onDismissRequest = { sortMenu = false }) {
+                            SortBy.entries.forEach { s ->
+                                DropdownMenuItem(
+                                    text = { Text(s.label) },
+                                    leadingIcon = { androidx.compose.material3.RadioButton(selected = sortBy == s, onClick = null) },
+                                    onClick = { if (s != sortBy) sortDescending = s != SortBy.Title; sortBy = s; sortMenu = false },
+                                )
+                            }
+                            HorizontalDivider()
+                            listOf(false, true).forEach { desc ->
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            when (sortBy) {
+                                                SortBy.Title -> if (desc) "Z to A" else "A to Z"
+                                                else -> if (desc) "Newest first" else "Oldest first"
+                                            },
+                                        )
+                                    },
+                                    leadingIcon = { Icon(if (desc) Icons.Outlined.ArrowDownward else Icons.Outlined.ArrowUpward, null) },
+                                    trailingIcon = { if (sortDescending == desc) Icon(Icons.Outlined.Check, null) },
+                                    onClick = { sortDescending = desc; sortMenu = false },
+                                )
+                            }
+                        }
+                    }
+                },
+            )
+        }
+        if (busy) androidx.compose.material3.LinearProgressIndicator(Modifier.fillMaxWidth())
         PullToRefreshBox(isRefreshing = folders.loading && folders.data != null, onRefresh = { nav.changed() }) {
             when {
                 folders.data == null && folders.error != null -> ErrorState(folders.error, folders.reload)
                 folders.data == null -> Loading()
-                else -> LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(bottom = 24.dp)) {
+                else -> LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(bottom = 88.dp)) {
                     items(children, key = { "f${it.id}" }) { f ->
                         val subs = all.count { it.parentId == f.id }
-                        FolderRow(f.name, folderInfo(f.documentCount, subs), Icons.Outlined.Folder) { places.add(Place.In(f)) }
+                        FolderRow(f.name, folderInfo(f.documentCount, subs), Icons.Outlined.Folder, folderColor(f.color)) {
+                            selected.clear(); places.add(Place.In(f))
+                        }
                     }
                     if (place == Place.Top) {
                         item(key = "unfiled") {
-                            FolderRow("Without folder", "Documents not filed yet", Icons.Outlined.FolderOff) { places.add(Place.Unfiled) }
+                            FolderRow("Without folder", "Documents not filed yet", Icons.Outlined.FolderOff, MaterialTheme.colorScheme.onSurfaceVariant) { places.add(Place.Unfiled) }
                         }
                         if (children.isEmpty()) {
                             item { Text("No folders yet. Create them in the web app or approve a suggestion in the inbox.", Modifier.padding(24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
@@ -249,13 +421,40 @@ fun FoldersScreen(padding: PaddingValues, places: MutableList<Place>) {
                     } else {
                         if (children.isNotEmpty() && paged.items.isNotEmpty()) item { HorizontalDivider(Modifier.padding(vertical = 4.dp)) }
                         items(paged.items, key = { it.id }) { doc ->
-                            DocumentRow(doc, Modifier.clickable { nav.open(Route.Document(doc.id, doc.title)) }, showFolder = false)
+                            val isSelected = doc.id in selected
+                            DocumentRow(
+                                doc,
+                                Modifier.combinedClickable(
+                                    onClick = {
+                                        when {
+                                            selected.isEmpty() -> nav.open(Route.Document(doc.id, doc.title))
+                                            isSelected -> selected.remove(doc.id)
+                                            else -> selected.add(doc.id)
+                                        }
+                                    },
+                                    onLongClick = { if (!isSelected) selected.add(doc.id) },
+                                ),
+                                showFolder = false,
+                                selected = isSelected,
+                            )
                         }
                         listStatus(paged, emptyText = if (children.isEmpty()) "This folder is empty." else null)
                     }
                 }
             }
         }
+    }
+
+    if (moving) {
+        FolderPicker(
+            title = "Move ${docs(selected.size)}",
+            current = (place as? Place.In)?.folder?.id,
+            onDismiss = { moving = false },
+            onPick = { id, path ->
+                moving = false
+                bulk("move", folderId = id) { n -> "${docs(n)} moved to $path" }
+            },
+        )
     }
 }
 
@@ -265,12 +464,12 @@ private fun folderInfo(docs: Int, subs: Int) = listOfNotNull(
 ).joinToString(" · ").ifEmpty { "Empty" }
 
 @Composable
-private fun FolderRow(name: String, info: String, icon: androidx.compose.ui.graphics.vector.ImageVector, onClick: () -> Unit) {
+private fun FolderRow(name: String, info: String, icon: androidx.compose.ui.graphics.vector.ImageVector, tint: Color, onClick: () -> Unit) {
     Row(
         Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(icon, null, tint = MaterialTheme.colorScheme.primary)
+        Icon(icon, null, tint = tint)
         Spacer(Modifier.width(16.dp))
         Column(Modifier.weight(1f)) {
             Text(name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -299,7 +498,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.listStatus(paged: Pag
 private enum class Scope(val label: String) { All("All"), Inbox("Inbox"), Todo("Todo"), Important("Important") }
 
 @Composable
-fun SearchScreen(padding: PaddingValues) {
+fun SearchScreen() {
     val api = LocalApi.current
     val nav = LocalNav.current
     val session = LocalSession.current
@@ -334,13 +533,12 @@ fun SearchScreen(padding: PaddingValues) {
         if (!focusedOnce) { focusRequester.requestFocus(); focusedOnce = true }
     }
 
-    Column(Modifier.fillMaxSize().padding(bottom = padding.calculateBottomPadding())) {
-        Spacer(Modifier.padding(top = padding.calculateTopPadding()))
+    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface).statusBarsPadding()) {
         TextField(
             value = query,
             onValueChange = { query = it },
             placeholder = { Text("Search all documents") },
-            leadingIcon = { Icon(Icons.Outlined.Search, null) },
+            leadingIcon = { IconButton(onClick = nav.back) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
             trailingIcon = {
                 if (query.isNotEmpty()) IconButton(onClick = { query = "" }) { Icon(Icons.Outlined.Clear, "Clear") }
             },
@@ -377,7 +575,7 @@ fun SearchScreen(padding: PaddingValues) {
         if (debounced.isNotEmpty() && paged.loaded && paged.items.isEmpty()) {
             CenterMessage("Nothing found", "No document contains “$debounced”. Try fewer or other words.", Icons.Outlined.SearchOff)
         } else {
-            LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(bottom = 24.dp)) {
+            LazyColumn(Modifier.fillMaxSize().navigationBarsPadding().imePadding(), state = list, contentPadding = PaddingValues(bottom = 24.dp)) {
                 items(paged.items, key = { it.id }) { doc ->
                     DocumentRow(doc, Modifier.clickable { focus.clearFocus(); nav.open(Route.Document(doc.id, doc.title)) })
                 }
@@ -429,7 +627,7 @@ private fun PickRow(f: Folder, filtered: Boolean, selected: Boolean, onClick: ()
         Modifier.fillMaxWidth().clickable(onClick = onClick).padding(start = 20.dp + (depth * 20).dp, end = 20.dp, top = 12.dp, bottom = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(Icons.Outlined.Folder, null, Modifier.size(20.dp), tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+        Icon(Icons.Outlined.Folder, null, Modifier.size(20.dp), tint = folderColor(f.color))
         Spacer(Modifier.width(12.dp))
         Text(
             if (filtered) f.path else f.name,

@@ -87,6 +87,9 @@ class Api(private val server: HttpUrl, private val token: String?) {
     suspend fun inbox(): Inbox = get("inbox")
     suspend fun todos(): List<DocumentItem> = get("todos")
     suspend fun folders(): List<Folder> = get("folders")
+    suspend fun documentTypes(): List<Choice> = get("document-types")
+    suspend fun correspondents(): List<Choice> = get("correspondents")
+    suspend fun processing(): Queue = get("processing")
     suspend fun document(id: String): DocumentDetail = get("documents/$id")
 
     suspend fun documents(
@@ -95,12 +98,13 @@ class Api(private val server: HttpUrl, private val token: String?) {
         unfiled: Boolean = false,
         status: List<String> = emptyList(),
         important: Boolean? = null,
+        sort: String? = null,
         page: Int = 1,
     ): DocumentPage = get(
         "documents",
         mapOf(
             "q" to q.ifBlank { null }, "folder" to folder, "unfiled" to unfiled.takeIf { it },
-            "status" to status, "important" to important, "page" to page,
+            "status" to status, "important" to important, "sort" to sort, "page" to page,
         ),
     )
 
@@ -124,6 +128,22 @@ class Api(private val server: HttpUrl, private val token: String?) {
             },
             method = "PATCH",
         )
+
+    /** Corrects what DocNest read. Only the fields of [changes] are sent (see DocumentPatchIn). */
+    suspend fun edit(id: String, changes: JsonObject): DocumentDetail = post("documents/$id", changes, method = "PATCH")
+
+    /** action: move | status_done | status_todo | status_new | important | unimportant */
+    suspend fun bulk(ids: List<String>, action: String, folderId: Int? = null) {
+        send(
+            Request.Builder().url(url("bulk")).post(
+                buildJsonObject {
+                    put("ids", kotlinx.serialization.json.JsonArray(ids.map { kotlinx.serialization.json.JsonPrimitive(it) }))
+                    put("action", action)
+                    folderId?.let { put("folder_id", it) }
+                }.toString().toRequestBody(JSON),
+            ),
+        )
+    }
 
     suspend fun pdf(id: String): ByteArray = send(Request.Builder().url(url("documents/$id/file")))
 

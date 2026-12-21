@@ -8,7 +8,7 @@ so validation, audit entries and side effects are exactly the same.
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from typing import Literal
 from uuid import UUID
 
@@ -23,9 +23,11 @@ from ninja.files import UploadedFile
 from apps.accounts.models import User
 from apps.accounts.services import Throttled, check_key_throttle, register_key_failure
 from apps.audit.service import audit, client_ip
+from apps.core import api as core
 from apps.core.api import overview
 from apps.core.auth import require_recent_auth
 from apps.documents import api as documents
+from apps.documents import crypto_fields
 from apps.mobile.auth import TOKEN_KIND, hash_code, new_code
 from apps.mobile.models import MobileDevice, MobilePairing
 from apps.scanners import tokens
@@ -306,13 +308,32 @@ def file_document(request: HttpRequest, doc_id: UUID, data: FileIn) -> documents
 class DocumentPatchIn(Schema):
     status: Literal["new", "todo", "done"] | None = None
     is_important: bool | None = None
+    # Correcting what DocNest read from the document
+    title: str | None = Field(None, max_length=300)
+    document_date: date | None = None
+    clear_document_date: bool = False
+    document_type_id: int | None = None
+    correspondent_id: int | None = None
+    correspondent_name: str | None = Field(None, max_length=150)  # a sender DocNest does not know yet
+    clear_correspondent: bool = False
 
 
 @router.patch("/documents/{doc_id}", response=documents.DocumentDetail)
 def update_document(request: HttpRequest, doc_id: UUID, data: DocumentPatchIn) -> documents.DocumentDetail:
-    return documents.update_document(
-        request, doc_id, documents.DocumentPatch(status=data.status, is_important=data.is_important)
-    )
+    return documents.update_document(request, doc_id, documents.DocumentPatch(**data.dict()))
+
+
+class BulkIn(Schema):
+    ids: list[UUID] = Field(max_length=documents.MAX_SELECTION)
+    action: Literal["move", "status_done", "status_todo", "status_new", "important", "unimportant"]
+    folder_id: int | None = None  # with move; null = out of every folder
+
+
+@router.post("/bulk", response=documents.BulkOut)
+def bulk_update(request: HttpRequest, data: BulkIn) -> dict[str, int]:
+    """Several documents at once (selected in a folder). No deleting from the phone."""
+    action = documents.BulkAction(ids=data.ids, action=data.action, folder_id=data.folder_id)
+    return documents.bulk_update(request, action)
 
 
 class DocumentQuery(Schema):
@@ -321,7 +342,7 @@ class DocumentQuery(Schema):
     unfiled: bool = False
     status: list[Literal["new", "todo", "done"]] = Field(default_factory=list)
     important: bool | None = None
-    sort: Literal["relevance", "-uploaded", "-date"] = "relevance"
+    sort: Literal["relevance", "uploaded", "-uploaded", "date", "-date", "title", "-title"] = "relevance"
     page: int = Field(1, ge=1)
     page_size: int = Field(30, ge=1, le=100)
 
@@ -329,18 +350,39 @@ class DocumentQuery(Schema):
 @router.get("/documents", response=documents.DocumentPage)
 def list_documents(request: HttpRequest, filters: Query[DocumentQuery]) -> documents.DocumentPage:
     """Search (with `q`) or browse one folder (only the documents directly in it)."""
-    return documents.list_documents(
-        request,
-        documents.DocumentFilters(
-            q=filters.q,
-            folder=[filters.folder] if filters.folder is not None else [],
-            unfiled=filters.unfiled,
-            status=filters.status,
-            important=filters.important,
-            sort=filters.sort if filters.q.strip() or filters.sort != "relevance" else "-uploaded",
-            page=filters.page,
-            page_size=filters.page_size,
-        ),
+    by_title = filters.sort in ("title", "-title")
+    f = documents.DocumentFilters(
+        q=filters.q,
+        folder=[filters.folder] if filters.folder is not None else [],
+        unfiled=filters.unfiled,
+        status=filters.status,
+        important=filters.important,
+        sort="relevance" if by_title else filters.sort,  # type: ignore[arg-type]  # title is not among them
+        page=filters.page,
+        page_size=filters.page_size,
+    )
+    if f.sort == "relevance" and not f.q.strip():
+        f.sort = "-uploaded"
+    if by_title and not f.q.strip():
+        return _by_title(f, descending=filters.sort == "-title")
+    return documents.list_documents(request, f)
+
+
+TITLE_SORT_LIMIT = 5000  # titles are encrypted, so sorting by them reads every title of the list
+
+
+def _by_title(f: documents.DocumentFilters, descending: bool) -> documents.DocumentPage:
+    """A folder sorted by title. The database cannot sort encrypted titles, so this sorts here."""
+    qs = documents.apply_filters(documents.Document.objects.filter(deleted_at__isnull=True), f)
+    docs = list(documents.base_queryset().filter(pk__in=qs.values("pk"))[:TITLE_SORT_LIMIT])
+    docs.sort(key=lambda d: (crypto_fields.get_title(d) or "").casefold(), reverse=descending)
+    start = (f.page - 1) * f.page_size
+    paths = documents.folder_paths()
+    return documents.DocumentPage(
+        items=[documents.to_list_item(d, paths=paths) for d in docs[start : start + f.page_size]],
+        total=len(docs),
+        page=f.page,
+        page_size=f.page_size,
     )
 
 
@@ -372,6 +414,22 @@ def document_thumbnail(request: HttpRequest, doc_id: UUID) -> HttpResponse:
 @router.get("/folders", response=list[taxonomy.FolderOut])
 def folders(request: HttpRequest) -> list[taxonomy.FolderOut]:
     return taxonomy.list_folders(request)
+
+
+@router.get("/document-types", response=list[taxonomy.TypeOut])
+def document_types(request: HttpRequest) -> list[taxonomy.TypeOut]:
+    return taxonomy.list_types(request)
+
+
+@router.get("/correspondents", response=list[taxonomy.CorrespondentOut])
+def correspondents(request: HttpRequest) -> list[taxonomy.CorrespondentOut]:
+    return taxonomy.list_correspondents(request)
+
+
+@router.get("/processing", response=core.ProcessingQueueOut)
+def processing(request: HttpRequest) -> core.ProcessingQueueOut:
+    """What is being processed, waiting, and recently finished (as in the web app)."""
+    return core.processing_queue(request)
 
 
 @router.post("/upload", response={200: documents.WebUploadOut, 202: documents.WebUploadOut})

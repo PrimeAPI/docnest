@@ -55,9 +55,9 @@ class MainActivity : FragmentActivity() {
                 if (!session.vault.isPaired) session.pendingPair = it
             }
             Intent.ACTION_SEND -> IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)
-                ?.let { session.pendingShare = listOf(it) }
+                ?.let { session.pendingFolder = null; session.pendingShare = listOf(it) }
             Intent.ACTION_SEND_MULTIPLE -> IntentCompat.getParcelableArrayListExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)
-                ?.takeIf { it.isNotEmpty() }?.let { session.pendingShare = it.toList() }
+                ?.takeIf { it.isNotEmpty() }?.let { session.pendingFolder = null; session.pendingShare = it.toList() }
         }
     }
 }
