@@ -54,6 +54,17 @@ Recipients can retain downloaded documents. Hiding pages in Enhanced does not re
 
 The upload API (`/api/upload/v1/`) and the web API (`/api/v1/`) use different authentication classes: scanner bearer tokens are never accepted on the web API, and session cookies are never accepted on the upload API. Tokens are 256-bit random secrets stored as SHA-256 hashes, scoped (`upload`, `upload:status`), revocable, optionally IP-restricted, and failed token attempts are rate-limited per IP.
 
+## Phones
+
+The Android app uses its own API (`/api/mobile/v1/`) and its own credential. Phone tokens are never accepted on the web or upload API, and session cookies are never accepted on the phone API.
+
+- **Pairing.** A phone is paired with a one-time 10-character code that is valid for 120 seconds. Creating the code requires a fully authenticated session and a recent password entry. The code is stored only as a SHA-256 hash, works once, and failed attempts are rate-limited per IP. The code is shown as a QR code holding the server address, and the app shows the server's host name before it pairs.
+- **Token.** Pairing returns a 256-bit bearer token. The server stores it as a SHA-256 hash. The token expires after 30 days without use (`DOCNEST_MOBILE_IDLE_DAYS`), and it is revoked when the user changes their password or signs the phone out under Settings → Phones. Each phone is listed there with its last use and IP. Audit entries made from a phone carry `m<device id>`.
+- **On the phone.** The token is encrypted with an Android Keystore key (StrongBox where available). The key can only be used right after biometric or screen-lock authentication, and it is invalidated when a new fingerprint is enrolled. The app asks for that authentication on every start and a minute after it was left. Documents are never written to storage: PDFs are held in memory (`memfd`), and handed to other apps (share, print) as an in-memory file. The HTTP client has no cache, backups are disabled, screenshots and the app switcher preview are blocked, and only HTTPS with system certificates is allowed.
+- **Scope.** A phone can read documents, change folder, status and star, and upload. It cannot delete documents, change settings or manage accounts.
+
+An app that receives a shared document, or a print service, may keep its own copy. That is outside DocNest's control.
+
 ## Least privilege (SEC05)
 
 - The container runs as UID 10001 with a read-only root filesystem, no Linux capabilities and `no-new-privileges`.

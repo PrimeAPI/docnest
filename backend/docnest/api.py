@@ -12,6 +12,9 @@ from apps.documents.api import router as documents_router
 from apps.documents.sharing_api import manage_router as shares_manage_router
 from apps.documents.sharing_api import public_router as shares_public_router
 from apps.mail.api import router as mail_router
+from apps.mobile.api import manage_router as mobile_manage_router
+from apps.mobile.api import router as mobile_router
+from apps.mobile.auth import phone_auth
 from apps.paper.api import router as paper_router
 from apps.scanners.api import manage_router as scanners_manage_router
 from apps.scanners.api import upload_router
@@ -42,6 +45,7 @@ web_api.add_router("/mail", mail_router)
 web_api.add_router("/assist", assist_router)
 web_api.add_router("/alterations", alterations_router)
 web_api.add_router("/transfer", transfer_router)
+web_api.add_router("/mobile", mobile_manage_router)
 
 upload_api = NinjaAPI(
     title="DocNest Upload API",
@@ -52,3 +56,14 @@ upload_api = NinjaAPI(
     openapi_url="/openapi.json",
 )
 upload_api.add_router("/", upload_router)
+
+# The Android app: phone tokens only, never session cookies (see apps/mobile).
+mobile_api = NinjaAPI(
+    title="DocNest Mobile API",
+    version="1",
+    urls_namespace="mobile",
+    auth=phone_auth,
+    docs_url="/docs" if _docs else None,
+    openapi_url="/openapi.json" if _docs else None,
+)
+mobile_api.add_router("/", mobile_router)

@@ -13,11 +13,11 @@ import secrets
 TOKEN_PREFIX = "dn_scan_"  # noqa: S105 - public prefix, not a secret
 
 
-def generate() -> tuple[str, str, str]:
-    """Return (token, prefix, token_hash)."""
+def generate(kind: str = TOKEN_PREFIX) -> tuple[str, str, str]:
+    """Return (token, prefix, token_hash). `kind` is the public prefix (scanner or phone tokens)."""
     prefix = secrets.token_hex(6)
     secret = secrets.token_urlsafe(32)
-    token = f"{TOKEN_PREFIX}{prefix}_{secret}"
+    token = f"{kind}{prefix}_{secret}"
     return token, prefix, hash_token(token)
 
 
@@ -25,10 +25,10 @@ def hash_token(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
 
 
-def parse_prefix(token: str) -> str | None:
-    if not token.startswith(TOKEN_PREFIX):
+def parse_prefix(token: str, kind: str = TOKEN_PREFIX) -> str | None:
+    if not token.startswith(kind):
         return None
-    rest = token[len(TOKEN_PREFIX) :]
+    rest = token[len(kind) :]
     prefix, sep, secret = rest.partition("_")
     if not sep or len(prefix) != 12 or not secret:
         return None

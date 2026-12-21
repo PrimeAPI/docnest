@@ -38,6 +38,7 @@ import { EmptyState, ErrorNote, PageHeader, Spinner } from "@/components/ui/misc
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { KeyEnroll, RecoveryCodes, TotpEnroll } from "@/features/auth/enroll";
 import { MailInboxCard } from "@/features/mail/mail-inbox";
+import { Phones } from "@/features/mobile/phones";
 import { AiModelCard, ReprocessAllCard } from "@/features/processing/ai-model";
 import { EnhancementCard } from "@/features/processing/enhancement";
 import { StatsPanel } from "@/features/stats/stats-panel";
@@ -67,6 +68,9 @@ export function SettingsPage() {
           <TabsTrigger value="scanners">
             <ScanLine /> Scanners
           </TabsTrigger>
+          <TabsTrigger value="phones">
+            <Smartphone /> Phones
+          </TabsTrigger>
           <TabsTrigger value="email">
             <Mail /> Email
           </TabsTrigger>
@@ -94,6 +98,9 @@ export function SettingsPage() {
         </TabsContent>
         <TabsContent value="scanners">
           <Scanners />
+        </TabsContent>
+        <TabsContent value="phones">
+          <Phones />
         </TabsContent>
         <TabsContent value="email">
           <MailInboxCard />

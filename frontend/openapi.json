@@ -5260,6 +5260,169 @@
      "transfer"
     ]
    }
+  },
+  "/api/v1/mobile/devices": {
+   "get": {
+    "operationId": "apps_mobile_api_list_devices",
+    "summary": "List Devices",
+    "parameters": [],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "$ref": "#/components/schemas/PhoneOut"
+         },
+         "title": "Response",
+         "type": "array"
+        }
+       }
+      }
+     }
+    },
+    "tags": [
+     "mobile"
+    ],
+    "security": [
+     {
+      "MfaSessionAuth": []
+     }
+    ]
+   }
+  },
+  "/api/v1/mobile/pairing": {
+   "post": {
+    "operationId": "apps_mobile_api_start_pairing",
+    "summary": "Start Pairing",
+    "parameters": [],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/PairingOut"
+        }
+       }
+      }
+     }
+    },
+    "description": "A one-time code for the phone app. A phone can read the archive, so this asks for the password.",
+    "tags": [
+     "mobile"
+    ],
+    "security": [
+     {
+      "MfaSessionAuth": []
+     }
+    ]
+   }
+  },
+  "/api/v1/mobile/pairing/{pairing_id}": {
+   "get": {
+    "operationId": "apps_mobile_api_pairing_state",
+    "summary": "Pairing State",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "pairing_id",
+      "schema": {
+       "title": "Pairing Id",
+       "type": "integer"
+      },
+      "required": true
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/PairingStateOut"
+        }
+       }
+      }
+     }
+    },
+    "tags": [
+     "mobile"
+    ],
+    "security": [
+     {
+      "MfaSessionAuth": []
+     }
+    ]
+   }
+  },
+  "/api/v1/mobile/devices/{device_id}/revoke": {
+   "post": {
+    "operationId": "apps_mobile_api_revoke_device",
+    "summary": "Revoke Device",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "device_id",
+      "schema": {
+       "title": "Device Id",
+       "type": "integer"
+      },
+      "required": true
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/PhoneOut"
+        }
+       }
+      }
+     }
+    },
+    "tags": [
+     "mobile"
+    ],
+    "security": [
+     {
+      "MfaSessionAuth": []
+     }
+    ]
+   }
+  },
+  "/api/v1/mobile/devices/{device_id}": {
+   "delete": {
+    "operationId": "apps_mobile_api_delete_device",
+    "summary": "Delete Device",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "device_id",
+      "schema": {
+       "title": "Device Id",
+       "type": "integer"
+      },
+      "required": true
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK"
+     }
+    },
+    "tags": [
+     "mobile"
+    ],
+    "security": [
+     {
+      "MfaSessionAuth": []
+     }
+    ]
+   }
   }
  },
  "components": {
@@ -12293,6 +12456,137 @@
      "password"
     ],
     "title": "ImportIn",
+    "type": "object"
+   },
+   "PhoneOut": {
+    "properties": {
+     "id": {
+      "title": "Id",
+      "type": "integer"
+     },
+     "name": {
+      "title": "Name",
+      "type": "string"
+     },
+     "created_at": {
+      "format": "date-time",
+      "title": "Created At",
+      "type": "string"
+     },
+     "last_used_at": {
+      "anyOf": [
+       {
+        "format": "date-time",
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Last Used At"
+     },
+     "last_used_ip": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Last Used Ip"
+     },
+     "expires_at": {
+      "format": "date-time",
+      "title": "Expires At",
+      "type": "string"
+     },
+     "revoked_at": {
+      "anyOf": [
+       {
+        "format": "date-time",
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Revoked At"
+     },
+     "active": {
+      "title": "Active",
+      "type": "boolean"
+     }
+    },
+    "required": [
+     "id",
+     "name",
+     "created_at",
+     "last_used_at",
+     "last_used_ip",
+     "expires_at",
+     "revoked_at",
+     "active"
+    ],
+    "title": "PhoneOut",
+    "type": "object"
+   },
+   "PairingOut": {
+    "properties": {
+     "id": {
+      "title": "Id",
+      "type": "integer"
+     },
+     "code": {
+      "title": "Code",
+      "type": "string"
+     },
+     "link": {
+      "title": "Link",
+      "type": "string"
+     },
+     "expires_at": {
+      "format": "date-time",
+      "title": "Expires At",
+      "type": "string"
+     }
+    },
+    "required": [
+     "id",
+     "code",
+     "link",
+     "expires_at"
+    ],
+    "title": "PairingOut",
+    "type": "object"
+   },
+   "PairingStateOut": {
+    "properties": {
+     "paired": {
+      "title": "Paired",
+      "type": "boolean"
+     },
+     "expired": {
+      "title": "Expired",
+      "type": "boolean"
+     },
+     "device": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/PhoneOut"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     }
+    },
+    "required": [
+     "paired",
+     "expired",
+     "device"
+    ],
+    "title": "PairingStateOut",
     "type": "object"
    }
   },
