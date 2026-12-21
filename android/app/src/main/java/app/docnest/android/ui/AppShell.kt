@@ -57,6 +57,7 @@ sealed interface Route {
     data object Settings : Route
     data object Search : Route
     data object Processing : Route
+    data object PutAway : Route
 }
 
 /** Where the folders tab is: the top level, a folder, or the documents without a folder. */
@@ -139,6 +140,7 @@ fun AppShell(phase: Phase.Unlocked) {
                 Route.Settings -> SettingsScreen()
                 Route.Search -> SearchScreen()
                 Route.Processing -> ProcessingScreen()
+                Route.PutAway -> PutAwayScreen()
                 null -> Scaffold(
                     snackbarHost = { SnackbarHost(snackbar) },
                     floatingActionButton = {

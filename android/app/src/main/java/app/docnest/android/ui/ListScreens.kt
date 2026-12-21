@@ -12,6 +12,7 @@ import androidx.compose.material.icons.outlined.ArrowDownward
 import androidx.compose.material.icons.outlined.ArrowUpward
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.Inventory2
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Inbox
 import androidx.compose.material.icons.outlined.MoreVert
@@ -414,6 +415,15 @@ fun FoldersScreen(padding: PaddingValues, places: MutableList<Place>, selecting:
                     if (place == Place.Top) {
                         item(key = "unfiled") {
                             FolderRow("Without folder", "Documents not filed yet", Icons.Outlined.FolderOff, MaterialTheme.colorScheme.onSurfaceVariant) { places.add(Place.Unfiled) }
+                        }
+                        item(key = "paper") {
+                            val waiting = nav.counts?.paper ?: 0
+                            FolderRow(
+                                "Paper originals",
+                                if (waiting == 0) "Everything put away" else if (waiting == 1) "1 document to put away" else "$waiting documents to put away",
+                                Icons.Outlined.Inventory2,
+                                if (waiting > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            ) { nav.open(Route.PutAway) }
                         }
                         if (children.isEmpty()) {
                             item { Text("No folders yet. Create them in the web app or approve a suggestion in the inbox.", Modifier.padding(24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }

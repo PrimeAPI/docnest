@@ -354,3 +354,53 @@ def test_processing_queue(phone):
     r = phone.get(f"{M}/processing")
     assert r.status_code == 200
     assert {"running", "queued", "history", "queued_total"} <= r.json().keys()
+
+
+def test_find_and_put_away_paper(phone):
+    from tests.test_paper import make_doc as paper_doc
+
+    old = paper_doc("Old letter", 3, minutes=0)
+    home = folder("Wohnung")
+    a = paper_doc("Lease", 2, minutes=10)
+    a.folder = home
+    a.save()
+    b = paper_doc("Receipt", 1, minutes=20)
+    paper_doc("Born digital", 1, minutes=30, has_paper=False)
+    assert phone.get(f"{M}/counts").json()["paper"] == 3
+
+    pending = phone.get(f"{M}/paper/pending").json()
+    assert [(d["title"], d["folder"]) for d in pending["documents"]] == [
+        ("Old letter", None),
+        ("Lease", "Wohnung"),
+        ("Receipt", None),
+    ]
+    r = phone.post(f"{M}/paper/locations", {"name": "Binder 1"}, content_type=J)
+    binder = r.json()
+    assert r.status_code == 200 and binder["path"] == "Binder 1"
+    # Everything but the Wohnung pile goes into the binder
+    r = phone.post(
+        f"{M}/paper/locations/{binder['id']}/place", {"ids": [str(old.uuid), str(b.uuid)]}, content_type=J
+    )
+    assert r.json()["placed"] == 2 and r.json()["location"]["sheets"] == 4
+    assert [d["title"] for d in phone.get(f"{M}/paper/pending").json()["documents"]] == ["Lease"]
+    assert [loc["name"] for loc in phone.get(f"{M}/paper/locations").json()] == ["Binder 1"]
+
+    # Where the old letter lies: under the receipt, 1 sheet from the top
+    paper = phone.get(f"{M}/documents/{old.uuid}").json()["paper"]
+    assert paper["location_path"] == "Binder 1"
+    assert paper["position"]["index_from_top"] == 2 and paper["position"]["sheets_above"] == 1
+    assert paper["position"]["above"]["title"] == "Receipt"
+
+    # Put one away by hand, and say another has no paper original
+    r = phone.patch(f"{M}/documents/{a.uuid}", {"paper_location_id": binder["id"]}, content_type=J)
+    assert r.json()["paper"]["position"]["index_from_top"] == 1
+    r = phone.patch(f"{M}/documents/{b.uuid}", {"has_paper": False}, content_type=J)
+    assert r.json()["paper"] == {
+        "has_paper": False,
+        "location_id": None,
+        "location_path": None,
+        "placed_at": None,
+        "position": None,
+    }
+    # Locations are only created from the phone
+    assert phone.delete(f"{M}/paper/locations/{binder['id']}").status_code in (404, 405)

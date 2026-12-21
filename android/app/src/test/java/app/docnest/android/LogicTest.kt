@@ -6,6 +6,9 @@ import app.docnest.android.share.pdfName
 import app.docnest.android.api.Ref
 import app.docnest.android.ui.Facts
 import app.docnest.android.ui.changes
+import app.docnest.android.api.PendingPaper
+import app.docnest.android.ui.piles
+import app.docnest.android.ui.thickness
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -47,5 +50,21 @@ class LogicTest {
         assertEquals("""{"correspondent_id":7}""", changes(before, "Rechnung", "2026-12-12", "Other", 7, 2).toString())
         assertEquals("""{"clear_correspondent":true}""", changes(before, "Rechnung", "2026-12-12", "", null, 2).toString())
         assertEquals("""{"document_date":"2027-01-03"}""", changes(Facts("A", null, null, null), "A", "2027-01-03", "", null, null).toString())
+    }
+
+    @Test
+    fun `waiting paper is grouped into piles by folder, no folder last`() {
+        fun doc(id: String, folder: Pair<Int, String>?, sheets: Int) =
+            PendingPaper(id, id, "2026-12-01T10:00:00Z", sheets = sheets, folderId = folder?.first, folder = folder?.second)
+        val got = piles(listOf(doc("a", null, 1), doc("b", 3 to "Wohnung", 2), doc("c", 1 to "Bank", 1), doc("d", 3 to "Wohnung", 4)))
+        assertEquals(listOf("Bank", "Wohnung", "No folder"), got.map { it.label })
+        assertEquals(listOf(2, 6), got.filter { it.label == "Wohnung" }.map { it.count to it.sheets }.single().toList())
+    }
+
+    @Test
+    fun `paper thickness reads like a ruler`() {
+        assertEquals("0.1 mm", thickness(1))
+        assertEquals("9.9 mm", thickness(99))
+        assertEquals("1.2 cm", thickness(120))
     }
 }

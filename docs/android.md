@@ -19,6 +19,7 @@ Updates are installed the same way. They keep the pairing because every release 
 - **Folders**: in the web app's colors. Sort by date added, document date or name, either direction. **Upload** picks files from the phone into the folder you are in. Long-press a document to select several, then move, share, save to the device, mark done or todo, send back to the inbox, or star them.
 - **Search**: the round button at the bottom right of Inbox, Todos and Folders opens full-text search with filters Inbox / Todo / Important.
 - **Document**: pinch to zoom, star, share to another app, print, move, change status, **Edit details**.
+- **Paper originals**: a line above each document's pages says where its paper original lies ("Schrank / Ordner 2026 · 3 of 40 from the top"). Tap it for the binder picture, how deep the sheet lies, which documents lie on top of and under it, and to put it away elsewhere or say there is no paper original. **Folders → Paper originals** puts everything scanned since last time away in one go, as in the web app: untick the folder piles or single documents you are keeping back, pick or create the location, and the rest goes on top of its stack.
 - **Processing**: Settings → Processing (or the inbox banner) shows what is processing, waiting and recently finished, like the web app's queue.
 - **Share to DocNest** from any app (PDFs and images). Several photos can be combined into one document. Uploaded documents go through the normal processing and appear in the inbox.
 

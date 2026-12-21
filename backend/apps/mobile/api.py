@@ -1,9 +1,10 @@
 """The Android app's API (/api/mobile/v1/) and the web endpoints that pair and revoke phones.
 
 The phone only gets what it is for: the inbox and its filing suggestions, todos, browsing,
-search, reading documents and uploading. Settings, deleting, the trash, exports and the
-assistant are not reachable with a phone token. Every endpoint reuses the web API's code,
-so validation, audit entries and side effects are exactly the same.
+search, reading documents, uploading, and finding and putting away paper originals. Settings,
+deleting, the trash, exports and the assistant are not reachable with a phone token. Every
+endpoint reuses the web API's code, so validation, audit entries and side effects are exactly
+the same.
 """
 
 from __future__ import annotations
@@ -30,6 +31,7 @@ from apps.documents import api as documents
 from apps.documents import crypto_fields
 from apps.mobile.auth import TOKEN_KIND, hash_code, new_code
 from apps.mobile.models import MobileDevice, MobilePairing
+from apps.paper import api as paper
 from apps.scanners import tokens
 from apps.taxonomy import api as taxonomy
 from apps.taxonomy import inbox_filing
@@ -228,12 +230,15 @@ class CountsOut(Schema):
     todo: int
     processing: int
     failed: int
+    paper: int  # paper originals not put away yet
 
 
 @router.get("/counts", response=CountsOut)
 def counts(request: HttpRequest) -> CountsOut:
     o = overview(request)
-    return CountsOut(inbox=o.new, todo=o.todo, processing=o.processing, failed=o.failed)
+    return CountsOut(
+        inbox=o.new, todo=o.todo, processing=o.processing, failed=o.failed, paper=o.paper_pending
+    )
 
 
 class InboxItem(Schema):
@@ -316,6 +321,10 @@ class DocumentPatchIn(Schema):
     correspondent_id: int | None = None
     correspondent_name: str | None = Field(None, max_length=150)  # a sender DocNest does not know yet
     clear_correspondent: bool = False
+    # The paper original
+    has_paper: bool | None = None
+    paper_location_id: int | None = None  # put away on top of that location's stack
+    clear_paper_location: bool = False
 
 
 @router.patch("/documents/{doc_id}", response=documents.DocumentDetail)
@@ -424,6 +433,30 @@ def document_types(request: HttpRequest) -> list[taxonomy.TypeOut]:
 @router.get("/correspondents", response=list[taxonomy.CorrespondentOut])
 def correspondents(request: HttpRequest) -> list[taxonomy.CorrespondentOut]:
     return taxonomy.list_correspondents(request)
+
+
+# --- Paper originals ---------------------------------------------------------------------------
+# Finding a sheet and putting scanned paper away. Locations can be created, not changed or deleted.
+
+
+@router.get("/paper/locations", response=list[paper.LocationOut])
+def paper_locations(request: HttpRequest) -> list[paper.LocationOut]:
+    return paper.list_locations(request)
+
+
+@router.post("/paper/locations", response=paper.LocationOut)
+def paper_new_location(request: HttpRequest, data: paper.LocationIn) -> paper.LocationOut:
+    return paper.create_location(request, data)
+
+
+@router.get("/paper/pending", response=paper.PendingOut)
+def paper_pending(request: HttpRequest) -> paper.PendingOut:
+    return paper.pending(request)
+
+
+@router.post("/paper/locations/{location_id}/place", response=paper.PlaceOut)
+def paper_place(request: HttpRequest, location_id: int, data: paper.PlaceIn) -> paper.PlaceOut:
+    return paper.place(request, location_id, data)
 
 
 @router.get("/processing", response=core.ProcessingQueueOut)
