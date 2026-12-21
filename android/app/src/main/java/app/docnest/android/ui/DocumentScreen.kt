@@ -116,6 +116,7 @@ fun DocumentScreen(id: String, initialTitle: String) {
     var details by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf(false) }
     var picking by remember { mutableStateOf(false) }
+    var paperOpen by remember { mutableStateOf(false) }
     var zoomPage by remember { mutableStateOf<Int?>(null) }
     var busy by remember { mutableStateOf(false) }
 
@@ -212,7 +213,12 @@ fun DocumentScreen(id: String, initialTitle: String) {
             }
         },
     ) { padding ->
-        Box(Modifier.fillMaxSize().padding(padding).background(MaterialTheme.colorScheme.surfaceContainer)) {
+        Column(Modifier.fillMaxSize().padding(padding)) {
+        if (doc != null && !doc.processing) {
+            PaperStrip(doc) { paperOpen = true }
+            HorizontalDivider()
+        }
+        Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceContainer)) {
             when {
                 doc == null && loaded.error != null -> ErrorState(loaded.error, loaded.reload)
                 doc == null -> Loading()
@@ -227,6 +233,11 @@ fun DocumentScreen(id: String, initialTitle: String) {
                 else -> Pages(pdf!!, onZoom = { zoomPage = it })
             }
         }
+        }
+    }
+
+    if (paperOpen && doc != null) {
+        PaperSheet(doc, onDismiss = { paperOpen = false }) { msg -> paperOpen = false; reload++; nav.changed(); nav.toast(msg) }
     }
 
     if (details && doc != null) DetailsSheet(doc, onEdit = { details = false; editing = true }) { details = false }

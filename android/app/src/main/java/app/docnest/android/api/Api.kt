@@ -145,6 +145,23 @@ class Api(private val server: HttpUrl, private val token: String?) {
         )
     }
 
+    suspend fun paperLocations(): List<PaperLocation> = get("paper/locations")
+
+    suspend fun paperPending(): PaperPending = get("paper/pending")
+
+    suspend fun newPaperLocation(name: String, parentId: Int?, capacity: Int): PaperLocation =
+        post("paper/locations", buildJsonObject {
+            put("name", name)
+            parentId?.let { put("parent_id", it) }
+            put("capacity", capacity)
+        })
+
+    /** Puts the documents on top of the location's stack, in scan order. */
+    suspend fun putAway(locationId: Int, ids: List<String>): Placed =
+        post("paper/locations/$locationId/place", buildJsonObject {
+            put("ids", kotlinx.serialization.json.JsonArray(ids.map { kotlinx.serialization.json.JsonPrimitive(it) }))
+        })
+
     suspend fun pdf(id: String): ByteArray = send(Request.Builder().url(url("documents/$id/file")))
 
     suspend fun thumbnail(id: String): ByteArray = send(Request.Builder().url(url("documents/$id/thumbnail")))

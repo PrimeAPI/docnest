@@ -78,9 +78,68 @@ data class DocumentDetail(
     @SerialName("received_from") val receivedFrom: String = "",
     @SerialName("original_filename") val originalFilename: String? = null,
     val stored: Boolean = true,
+    val paper: Paper = Paper(),
 ) {
     val processing get() = processingState == "pending" || processingState == "running"
 }
+
+// --- Paper originals ---------------------------------------------------------------------------
+
+@Serializable
+data class Neighbour(val id: String, val title: String)
+
+/** Where a sheet lies in its location's stack (newest batch on top). */
+@Serializable
+data class PaperPosition(
+    @SerialName("index_from_top") val indexFromTop: Int,
+    val count: Int,
+    val sheets: Int,
+    @SerialName("sheets_above") val sheetsAbove: Int,
+    @SerialName("sheets_below") val sheetsBelow: Int,
+    @SerialName("total_sheets") val totalSheets: Int,
+    val capacity: Int,
+    val above: Neighbour? = null,
+    val below: Neighbour? = null,
+)
+
+@Serializable
+data class Paper(
+    @SerialName("has_paper") val hasPaper: Boolean = false,
+    @SerialName("location_id") val locationId: Int? = null,
+    @SerialName("location_path") val locationPath: String? = null,
+    @SerialName("placed_at") val placedAt: String? = null,
+    val position: PaperPosition? = null,
+)
+
+@Serializable
+data class PaperLocation(
+    val id: Int,
+    val name: String,
+    @SerialName("parent_id") val parentId: Int? = null,
+    val path: String,
+    val capacity: Int,
+    @SerialName("document_count") val documentCount: Int = 0,
+    val sheets: Int = 0,
+    @SerialName("created_at") val createdAt: String = "",
+)
+
+@Serializable
+data class PendingPaper(
+    val id: String,
+    val title: String,
+    @SerialName("uploaded_at") val uploadedAt: String,
+    val correspondent: String? = null,
+    val sheets: Int = 1,
+    @SerialName("folder_id") val folderId: Int? = null,
+    val folder: String? = null,
+    @SerialName("folder_color") val folderColor: String? = null,
+)
+
+@Serializable
+data class PaperPending(val documents: List<PendingPaper> = emptyList(), val sheets: Int = 0)
+
+@Serializable
+data class Placed(val placed: Int, val location: PaperLocation)
 
 @Serializable
 data class Folder(
@@ -121,7 +180,7 @@ data class Queue(
 )
 
 @Serializable
-data class Counts(val inbox: Int, val todo: Int, val processing: Int = 0, val failed: Int = 0)
+data class Counts(val inbox: Int, val todo: Int, val processing: Int = 0, val failed: Int = 0, val paper: Int = 0)
 
 @Serializable
 data class Me(val username: String, @SerialName("device_id") val deviceId: Int, @SerialName("device_name") val deviceName: String)
