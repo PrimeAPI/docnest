@@ -22,6 +22,9 @@ def client_ip(request: HttpRequest | None) -> str | None:
 
 
 def _session_ref(request: HttpRequest | None) -> str:
+    device = getattr(request, "mobile_device", None)
+    if device is not None:
+        return f"m{device.pk}"  # a paired phone (mobile API)
     if request is None or not hasattr(request, "session") or not request.session.session_key:
         return ""
     from apps.accounts.models import UserSession

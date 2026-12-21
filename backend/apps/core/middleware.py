@@ -22,6 +22,7 @@ CSP = "; ".join(
 
 # An instance export: one large file (apps/transfer/api.py), checked against MAX_IMPORT_BYTES.
 IMPORT_UPLOAD_PATH = "/api/v1/transfer/import/upload"
+MOBILE_UPLOAD_PATH = "/api/mobile/v1/upload"
 
 PERMISSIONS_POLICY = (
     "camera=(), microphone=(), geolocation=(), payment=(), usb=(), publickey-credentials-get=(self)"
@@ -61,7 +62,7 @@ class UploadSizeLimitMiddleware:
             length = int(request.META.get("CONTENT_LENGTH") or 0)
         except ValueError:
             length = 0
-        if request.path.startswith("/api/upload/"):
+        if request.path.startswith("/api/upload/") or request.path == MOBILE_UPLOAD_PATH:
             limit = settings.MAX_UPLOAD_BYTES + 1024 * 1024
         elif request.path == IMPORT_UPLOAD_PATH:
             limit = settings.MAX_IMPORT_BYTES

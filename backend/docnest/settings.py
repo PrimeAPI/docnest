@@ -59,6 +59,7 @@ INSTALLED_APPS = [
     "apps.mail",
     "apps.assist",
     "apps.transfer",
+    "apps.mobile",
 ]
 
 MIDDLEWARE = [
@@ -236,6 +237,9 @@ MAX_PAGES = env_int("DOCNEST_MAX_PAGES", 500)
 # Scanner uploads of page images / multi-part scans (see docs/scanner-api.md)
 MAX_SCAN_BYTES = env_int("DOCNEST_MAX_SCAN_MB", 2000) * 1024 * 1024
 SCAN_SESSION_HOURS = env_int("DOCNEST_SCAN_SESSION_HOURS", 24)
+# A paired phone that is not used for this long is signed out; pairing codes live this long.
+MOBILE_IDLE_DAYS = env_int("DOCNEST_MOBILE_IDLE_DAYS", 30)
+MOBILE_PAIRING_SECONDS = 120
 MAX_OPEN_SCAN_SESSIONS = env_int("DOCNEST_MAX_OPEN_SCAN_SESSIONS", 10)
 DATA_UPLOAD_MAX_NUMBER_FILES = MAX_PAGES
 JOB_LEASE_SECONDS = env_int("DOCNEST_JOB_LEASE_SECONDS", 1800)

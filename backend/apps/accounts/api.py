@@ -398,6 +398,10 @@ def change_password(request: HttpRequest, data: ChangePasswordIn) -> dict[str, b
     others = UserSession.objects.filter(user=user).exclude(session_key=current)
     Session.objects.filter(session_key__in=others.values_list("session_key", flat=True)).delete()
     others.delete()
+    from apps.mobile.models import MobileDevice
+
+    # Paired phones are signed out too.
+    MobileDevice.objects.filter(user=user, revoked_at__isnull=True).update(revoked_at=timezone.now())
     from django.contrib.auth import update_session_auth_hash
 
     update_session_auth_hash(request, user)

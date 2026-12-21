@@ -72,7 +72,7 @@ Never use real documents. `backend/tests/pdfs.py` generates synthetic letters (t
 | Workflow | Trigger | What it does |
 |---|---|---|
 | `preview.yml` | every push, any branch | builds and publishes `:sha-<commit>`, `:<branch>` and — on `main` — `:edge` (no tests) |
-| `release.yml` | tag `vX.Y.Z` | builds and publishes `:X.Y.Z`, `:X.Y`, `:latest` and creates a GitHub release |
+| `release.yml` | tag `vX.Y.Z` | builds and publishes `:X.Y.Z`, `:X.Y`, `:latest`, creates a GitHub release and attaches the signed Android app `docnest-vX.Y.Z.apk` (see [android.md](android.md)) |
 | `ci.yml` | pull requests, manual | backend (lint, types, tests incl. OCR) and frontend (types, tests, build) |
 | `e2e.yml` | manual | browser end-to-end tests against the production image |
 | `security.yml` | push, PR, weekly | gitleaks over the git history, pip-audit, pnpm audit |
