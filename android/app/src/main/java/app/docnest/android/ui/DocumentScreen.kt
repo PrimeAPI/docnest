@@ -1,7 +1,5 @@
 package app.docnest.android.ui
 
-import android.content.ClipData
-import android.content.Intent
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -35,6 +33,7 @@ import androidx.compose.material.icons.outlined.CheckBox
 import androidx.compose.material.icons.outlined.Inbox
 import androidx.compose.material.icons.outlined.TaskAlt
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.HourglassTop
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.MoreVert
@@ -84,8 +83,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import app.docnest.android.api.DocumentDetail
 import app.docnest.android.pdf.PdfDoc
-import app.docnest.android.share.MemoryFiles
-import app.docnest.android.share.pdfName
+import app.docnest.android.share.sharePdfs
 import app.docnest.android.share.printPdf
 import kotlinx.coroutines.launch
 
@@ -116,6 +114,7 @@ fun DocumentScreen(id: String, initialTitle: String) {
 
     var menu by remember { mutableStateOf(false) }
     var details by remember { mutableStateOf(false) }
+    var editing by remember { mutableStateOf(false) }
     var picking by remember { mutableStateOf(false) }
     var zoomPage by remember { mutableStateOf<Int?>(null) }
     var busy by remember { mutableStateOf(false) }
@@ -137,19 +136,7 @@ fun DocumentScreen(id: String, initialTitle: String) {
 
     fun share() {
         val bytes = pdf?.bytes ?: return
-        val uri = MemoryFiles.offer(context, pdfName(doc?.title ?: initialTitle), bytes)
-        val send = Intent(Intent.ACTION_SEND).apply {
-            type = "application/pdf"
-            putExtra(Intent.EXTRA_STREAM, uri)
-            putExtra(Intent.EXTRA_SUBJECT, doc?.title ?: initialTitle)
-            clipData = ClipData.newRawUri("", uri)
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        }
-        val chooser = Intent.createChooser(send, "Share document").putExtra(
-            Intent.EXTRA_EXCLUDE_COMPONENTS,
-            arrayOf(android.content.ComponentName(context, app.docnest.android.MainActivity::class.java)),
-        )
-        context.startActivity(chooser)
+        sharePdfs(context, listOf((doc?.title ?: initialTitle) to bytes))
     }
 
     Scaffold(
@@ -179,6 +166,12 @@ fun DocumentScreen(id: String, initialTitle: String) {
                                 menu = false
                                 pdf?.let { printPdf(context, doc?.title ?: initialTitle, it.bytes, it.pageCount) }
                             },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Edit details") },
+                            leadingIcon = { Icon(Icons.Outlined.Edit, null) },
+                            enabled = doc != null && !doc.processing,
+                            onClick = { menu = false; editing = true },
                         )
                         DropdownMenuItem(
                             text = { Text("Details") },
@@ -236,7 +229,15 @@ fun DocumentScreen(id: String, initialTitle: String) {
         }
     }
 
-    if (details && doc != null) DetailsSheet(doc) { details = false }
+    if (details && doc != null) DetailsSheet(doc, onEdit = { details = false; editing = true }) { details = false }
+    if (editing && doc != null) {
+        EditSheet(
+            id,
+            Facts(doc.title, doc.documentDate, doc.correspondent, doc.documentType),
+            onDismiss = { editing = false },
+            onSaved = { editing = false; reload++; nav.changed(); nav.toast(it) },
+        )
+    }
     if (picking && doc != null) {
         FolderPicker(
             title = if (doc.status == "new") "File “${doc.title}”" else "Move “${doc.title}”",
@@ -378,7 +379,7 @@ private fun ZoomedPage(pdf: PdfDoc, index: Int, onClose: () -> Unit) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun DetailsSheet(doc: DocumentDetail, onDismiss: () -> Unit) {
+private fun DetailsSheet(doc: DocumentDetail, onEdit: () -> Unit, onDismiss: () -> Unit) {
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 32.dp)) {
             Text(doc.title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
@@ -392,6 +393,10 @@ private fun DetailsSheet(doc: DocumentDetail, onDismiss: () -> Unit) {
             Detail("Pages", doc.pageCount.toString())
             Detail("Received", listOfNotNull(formatDateTime(doc.uploadedAt), doc.receivedFrom.ifEmpty { null }).joinToString(" · "))
             doc.originalFilename?.let { Detail("File name", it) }
+            Spacer(Modifier.height(12.dp))
+            OutlinedButton(onClick = onEdit, enabled = !doc.processing, modifier = Modifier.fillMaxWidth()) {
+                Icon(Icons.Outlined.Edit, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Edit details")
+            }
         }
     }
 }

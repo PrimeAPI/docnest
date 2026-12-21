@@ -44,6 +44,8 @@ class Session(val vault: Vault) {
 
     /** Files shared to DocNest from another app, waiting to be uploaded (kept through unlocking). */
     var pendingShare: List<Uri> by mutableStateOf(emptyList())
+    /** The folder files picked in the folders tab go to (id and path). */
+    var pendingFolder: Pair<Int, String>? = null
     var pendingPair: PairLink? by mutableStateOf(null)
 
     private var backgroundSince = 0L

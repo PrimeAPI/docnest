@@ -13,11 +13,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckBox
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Inbox
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.outlined.CheckBox
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Inbox
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Icon
@@ -49,13 +49,14 @@ enum class Tab(val label: String, val icon: ImageVector, val selected: ImageVect
     Inbox("Inbox", Icons.Outlined.Inbox, Icons.Filled.Inbox),
     Todos("Todos", Icons.Outlined.CheckBox, Icons.Filled.CheckBox),
     Folders("Folders", Icons.Outlined.Folder, Icons.Filled.Folder),
-    Search("Search", Icons.Outlined.Search, Icons.Filled.Search),
 }
 
 sealed interface Route {
     data class Document(val id: String, val title: String) : Route
     data object Upload : Route
     data object Settings : Route
+    data object Search : Route
+    data object Processing : Route
 }
 
 /** Where the folders tab is: the top level, a folder, or the documents without a folder. */
@@ -91,6 +92,7 @@ fun AppShell(phase: Phase.Unlocked) {
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     var version by remember { mutableIntStateOf(0) }
     var counts by remember { mutableStateOf<Counts?>(null) }
+    val selecting = remember { mutableStateOf(false) } // documents are being selected in a folder
 
     // Fresh data whenever the app is opened again
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { version++ }
@@ -135,8 +137,15 @@ fun AppShell(phase: Phase.Unlocked) {
                 is Route.Document -> DocumentScreen(current.id, current.title)
                 Route.Upload -> UploadScreen()
                 Route.Settings -> SettingsScreen()
+                Route.Search -> SearchScreen()
+                Route.Processing -> ProcessingScreen()
                 null -> Scaffold(
                     snackbarHost = { SnackbarHost(snackbar) },
+                    floatingActionButton = {
+                        if (!selecting.value) {
+                            FloatingActionButton(onClick = { routes.add(Route.Search) }) { Icon(Icons.Outlined.Search, "Search") }
+                        }
+                    },
                     bottomBar = {
                         NavigationBar {
                             Tab.entries.forEach { t ->
@@ -166,8 +175,7 @@ fun AppShell(phase: Phase.Unlocked) {
                         when (tab) {
                             Tab.Inbox -> InboxScreen(padding)
                             Tab.Todos -> TodosScreen(padding)
-                            Tab.Folders -> FoldersScreen(padding, places)
-                            Tab.Search -> SearchScreen(padding)
+                            Tab.Folders -> FoldersScreen(padding, places, selecting)
                         }
                     }
                 }

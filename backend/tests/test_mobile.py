@@ -158,7 +158,10 @@ def test_phone_actions_are_audited_with_the_device(phone):
 def test_the_phone_cannot_delete_or_change_settings(phone):
     doc = new_doc("Vertrag")
     assert phone.delete(f"{M}/documents/{doc.uuid}").status_code == 405
-    assert phone.post(f"{M}/documents/bulk", {}, content_type=J).status_code in (404, 405)
+    assert (
+        phone.post(f"{M}/bulk", {"ids": [str(doc.uuid)], "action": "delete"}, content_type=J).status_code
+        == 422
+    )
     assert phone.get(f"{M}/settings/ai").status_code == 404
     assert Document.objects.filter(pk=doc.pk, deleted_at__isnull=True).exists()
 
@@ -280,3 +283,74 @@ def test_upload_from_the_phone(phone):
     doc = Document.objects.get(uuid=r.json()["id"])
     assert doc.status == Document.Status.NEW
     assert AuditLog.objects.filter(action="upload.accepted", target=str(doc.uuid)).exists()
+
+
+def test_correct_what_docnest_read(phone):
+    doc = new_doc("Rechnung", sender="Falsch GmbH", type_slug="invoice", day=date(2026, 1, 1))
+    types = {t["slug"]: t["id"] for t in phone.get(f"{M}/document-types").json()}
+    assert "Falsch GmbH" in [c["name"] for c in phone.get(f"{M}/correspondents").json()]
+    r = phone.patch(
+        f"{M}/documents/{doc.uuid}",
+        {
+            "title": "Zahnreinigung 2026",
+            "document_date": "2026-12-12",
+            "correspondent_name": "Dr. Beispiel",
+            "document_type_id": next(i for s, i in types.items() if s != "invoice"),
+        },
+        content_type=J,
+    )
+    assert r.status_code == 200, r.content
+    body = r.json()
+    assert body["title"] == "Zahnreinigung 2026" and body["document_date"] == "2026-12-12"
+    assert body["correspondent"]["name"] == "Dr. Beispiel" and body["document_type"]["id"] != types["invoice"]
+    r = phone.patch(
+        f"{M}/documents/{doc.uuid}",
+        {"clear_document_date": True, "clear_correspondent": True},
+        content_type=J,
+    )
+    assert r.json()["document_date"] is None and r.json()["correspondent"] is None
+
+
+def test_bulk_move_and_status(phone):
+    home = folder("Wohnung")
+    a, b, c = new_doc("A"), new_doc("B"), new_doc("C")
+    ids = [str(a.uuid), str(b.uuid)]
+    r = phone.post(f"{M}/bulk", {"ids": ids, "action": "move", "folder_id": home.pk}, content_type=J)
+    assert r.json() == {"updated": 2}
+    r = phone.post(f"{M}/bulk", {"ids": ids, "action": "status_done"}, content_type=J)
+    assert r.json() == {"updated": 2}
+    assert set(Document.objects.filter(folder=home, status="done").values_list("pk", flat=True)) == {
+        a.pk,
+        b.pk,
+    }
+    c.refresh_from_db()
+    assert c.folder is None and c.status == "new"
+    # Deleting stays a web-app action
+    r = phone.post(f"{M}/bulk", {"ids": ids, "action": "delete"}, content_type=J)
+    assert r.status_code == 422
+
+
+def test_sort_a_folder(phone):
+    home = folder("Wohnung")
+    new_doc("beta", home, day=date(2026, 3, 1))
+    new_doc("Alpha", home, day=date(2026, 1, 1))
+    new_doc("Gamma", home, day=date(2026, 2, 1))
+
+    def titles(sort):
+        return [
+            d["title"] for d in phone.get(f"{M}/documents", {"folder": home.pk, "sort": sort}).json()["items"]
+        ]
+
+    assert titles("title") == ["Alpha", "beta", "Gamma"]
+    assert titles("-title") == ["Gamma", "beta", "Alpha"]
+    assert titles("date") == ["Alpha", "Gamma", "beta"]
+    assert titles("-date") == ["beta", "Gamma", "Alpha"]
+    assert titles("uploaded") == ["beta", "Alpha", "Gamma"]
+    page = phone.get(f"{M}/documents", {"folder": home.pk, "sort": "title", "page": 2, "page_size": 2}).json()
+    assert [d["title"] for d in page["items"]] == ["Gamma"] and page["total"] == 3
+
+
+def test_processing_queue(phone):
+    r = phone.get(f"{M}/processing")
+    assert r.status_code == 200
+    assert {"running", "queued", "history", "queued_total"} <= r.json().keys()
