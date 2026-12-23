@@ -28,7 +28,13 @@ BACKGROUND = -10  # priority of batch work (reprocessing many documents at once)
 
 
 def enqueue(
-    kind: str, *, document: object = None, payload: dict | None = None, delay: int = 0, priority: int = 0
+    kind: str,
+    *,
+    document: object = None,
+    payload: dict | None = None,
+    delay: int = 0,
+    priority: int = 0,
+    max_attempts: int | None = None,
 ) -> Job | None:
     """Queue a job. Returns None if an equivalent job is already active."""
     try:
@@ -38,7 +44,7 @@ def enqueue(
                 document=document,  # type: ignore[misc]
                 payload=payload or {},
                 priority=priority,
-                max_attempts=settings.JOB_MAX_ATTEMPTS,
+                max_attempts=max_attempts or settings.JOB_MAX_ATTEMPTS,
                 run_after=timezone.now() + timedelta(seconds=delay),
             )
     except IntegrityError:

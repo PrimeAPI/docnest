@@ -1,5 +1,6 @@
 package app.docnest.android.api
 
+import app.docnest.android.push.Registration
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -172,6 +173,16 @@ class Api(private val server: HttpUrl, private val token: String?) {
             .apply { folderId?.let { addFormDataPart("folder_id", it.toString()) } }
             .build()
         return json.decodeFromString(send(Request.Builder().url(url("upload")).post(body)).decodeToString())
+    }
+
+    suspend fun pushKey(): PushKey = get("push")
+
+    suspend fun pushRegister(registration: Registration) {
+        send(Request.Builder().url(url("push")).put(json.encodeToString(Registration.serializer(), registration).toRequestBody(JSON)))
+    }
+
+    suspend fun pushTest() {
+        send(Request.Builder().url(url("push/test")).post(ByteArray(0).toRequestBody(JSON)))
     }
 
     suspend fun logout() {

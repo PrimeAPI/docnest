@@ -98,6 +98,13 @@ fun AppShell(phase: Phase.Unlocked) {
     // Fresh data whenever the app is opened again
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { version++ }
     LaunchedEffect(version) { session.attempt { api.counts() }.onSuccess { counts = it } }
+    NotificationSetup(version) { version++ }
+    LaunchedEffect(session.pendingDocument) {
+        session.pendingDocument?.let { (id, title) ->
+            if ((routes.lastOrNull() as? Route.Document)?.id != id) routes.add(Route.Document(id, title))
+            session.pendingDocument = null
+        }
+    }
     LaunchedEffect(session.pendingShare) {
         if (session.pendingShare.isNotEmpty() && routes.lastOrNull() != Route.Upload) routes.add(Route.Upload)
     }

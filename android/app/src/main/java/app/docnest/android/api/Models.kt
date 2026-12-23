@@ -190,3 +190,7 @@ data class PairResult(val token: String, val me: Me)
 
 @Serializable
 data class UploadResult(val id: String, val duplicate: Boolean)
+
+/** The server's public key, which this phone registers with for notifications. */
+@Serializable
+data class PushKey(val key: String)

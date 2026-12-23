@@ -56,6 +56,7 @@ LANES: dict[str, list[str]] = {
     "pages": [Job.Kind.PAGES],  # a few seconds per document; the whole archive once
     # One plan at a time: each one builds on the suggestions the previous one made.
     "filing": [Job.Kind.PLAN_FILING],
+    "notify": [Job.Kind.NOTIFY_PHONE],
 }
 INTAKE_SLOTS = 1
 LANE_OF = {kind: lane for lane, kinds in LANES.items() for kind in kinds}
@@ -250,6 +251,10 @@ class Worker:
                     review.run(int(job.payload.get("task", 0)))
                 elif job.kind == Job.Kind.FETCH_MAIL:
                     inbox.fetch()
+                elif job.kind == Job.Kind.NOTIFY_PHONE:
+                    from apps.mobile import push
+
+                    push.run(job.payload)
                 else:
                     raise pipeline.PermanentError(f"unknown job kind {job.kind}")
         except pipeline.Cancelled:
@@ -347,13 +352,15 @@ class Worker:
     def _mark_document(self, job: Job, state: str, message: str) -> None:
         if job.kind in pipeline.DOCUMENT_JOB_KINDS and job.document_id:
             expected_job_state = Job.State.FAILED if state == Document.State.FAILED else Job.State.QUEUED
-            Document.objects.filter(
+            updated = Document.objects.filter(
                 pk=job.document_id,
                 job__pk=job.pk,
                 job__lease_token=job.lease_token,
                 job__state=expected_job_state,
                 job__cancel_requested=False,
             ).update(processing_state=state, processing_error=message[:500])
+            if updated and state == Document.State.FAILED:
+                pipeline.announce_new(job.document_id)
 
     def delete_storage(self, job: Job) -> None:
         folder = job.payload.get("folder")

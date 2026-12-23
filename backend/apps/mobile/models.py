@@ -21,6 +21,10 @@ class MobileDevice(models.Model):
     last_used_at = models.DateTimeField(null=True, blank=True)
     last_used_ip = models.GenericIPAddressField(null=True, blank=True)
     revoked_at = models.DateTimeField(null=True, blank=True)
+    # Where notifications for this phone go, and the keys only it can read them with ("" = none)
+    push_endpoint = models.CharField(max_length=1000, blank=True)
+    push_p256dh = models.CharField(max_length=100, blank=True)
+    push_auth = models.CharField(max_length=50, blank=True)
 
     @property
     def expires_at(self) -> datetime:

@@ -709,6 +709,7 @@ def run(document_id: int, *, intake_only: bool = False, check: Callable[[], None
     if document.deleted_at is not None:
         logger.debug("pipeline skipped: document is deleted", extra={"document": doc})
         return
+    first_time = not _was_finished(document.pk)
     if document.processing_stage == Stage.RECEIVED:
         _advance(document, Stage.ASSEMBLE)
     Document.objects.filter(pk=document.pk).update(
@@ -775,12 +776,31 @@ def run(document_id: int, *, intake_only: bool = False, check: Callable[[], None
             processing_plan={},
             updated_at=timezone.now(),
         )
+    if first_time:
+        announce_new(document.pk)
     from apps.taxonomy import inbox_filing
 
     try:  # where it should be filed: a suggestion, never a reason for processing to fail
         inbox_filing.request(document.pk)
     except Exception:
         logger.warning("could not ask for a filing plan", extra={"document": doc}, exc_info=True)
+
+
+def _was_finished(document_id: int) -> bool:
+    return ProcessingEvent.objects.filter(document_id=document_id, stage=Stage.INDEX, outcome="ok").exists()
+
+
+def announce_new(document_id: int) -> None:
+    """Tell the phones, once processing ended for the first time: never for a reprocessed one."""
+    from apps.mobile import push
+
+    try:  # never a reason for processing to fail
+        document = Document.objects.get(pk=document_id)
+        if document.processing_state == Document.State.FAILED and _was_finished(document_id):
+            return
+        push.announce(document)
+    except Exception:
+        logger.warning("could not queue notifications", extra={"document": document_id}, exc_info=True)
 
 
 def restart_from(document: Document, stage: str, plan: dict[str, object] | None = None) -> None:

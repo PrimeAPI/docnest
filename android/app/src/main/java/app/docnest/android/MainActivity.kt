@@ -17,6 +17,7 @@ import app.docnest.android.ui.LocalSession
 import app.docnest.android.ui.LockScreen
 import app.docnest.android.ui.PairScreen
 import app.docnest.android.ui.parsePairLink
+import java.util.UUID
 
 class MainActivity : FragmentActivity() {
     private val session get() = (application as DocNestApp).session
@@ -49,6 +50,13 @@ class MainActivity : FragmentActivity() {
     }
 
     private fun handle(intent: Intent?) {
+        intent?.getStringExtra(DOCUMENT_ID)?.let { id ->
+            // Any app can start this activity: only a document id may become part of a request.
+            if (runCatching { UUID.fromString(id) }.isSuccess) {
+                session.pendingDocument = id to (intent.getStringExtra(DOCUMENT_TITLE) ?: "")
+            }
+            return
+        }
         when (intent?.action) {
             Intent.ACTION_VIEW -> intent.dataString?.let(::parsePairLink)?.let {
                 // A link never pairs by itself: the pairing screen shows the server and waits for "Pair".
@@ -59,5 +67,11 @@ class MainActivity : FragmentActivity() {
             Intent.ACTION_SEND_MULTIPLE -> IntentCompat.getParcelableArrayListExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)
                 ?.takeIf { it.isNotEmpty() }?.let { session.pendingFolder = null; session.pendingShare = it.toList() }
         }
+    }
+
+    companion object {
+        const val OPEN_DOCUMENT = "app.docnest.android.OPEN_DOCUMENT/"
+        const val DOCUMENT_ID = "document_id"
+        const val DOCUMENT_TITLE = "document_title"
     }
 }

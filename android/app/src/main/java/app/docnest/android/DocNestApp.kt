@@ -11,6 +11,7 @@ import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ProcessLifecycleOwner
 import app.docnest.android.api.Api
 import app.docnest.android.api.parseServer
+import app.docnest.android.push.Push
 import app.docnest.android.security.Vault
 import app.docnest.android.share.MemoryFiles
 import app.docnest.android.ui.Thumbnails
@@ -21,7 +22,8 @@ class DocNestApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
-        session = Session(Vault(this))
+        session = Session(Vault(this), onSignedOut = { Push.clear(this) })
+        Push.start(this)
         ProcessLifecycleOwner.get().lifecycle.addObserver(object : DefaultLifecycleObserver {
             override fun onStop(owner: LifecycleOwner) = session.wentToBackground()
             override fun onStart(owner: LifecycleOwner) = session.cameToForeground()
@@ -38,7 +40,7 @@ sealed interface Phase {
     data class Unlocked(val api: Api, val username: String, val deviceName: String, val server: String) : Phase
 }
 
-class Session(val vault: Vault) {
+class Session(val vault: Vault, private val onSignedOut: () -> Unit) {
     var phase: Phase by mutableStateOf(if (vault.isPaired) Phase.Locked else Phase.Pairing())
         private set
 
@@ -46,6 +48,8 @@ class Session(val vault: Vault) {
     var pendingShare: List<Uri> by mutableStateOf(emptyList())
     /** The folder files picked in the folders tab go to (id and path). */
     var pendingFolder: Pair<Int, String>? = null
+    /** The document of a tapped notification, opened after unlocking (id and title). */
+    var pendingDocument: Pair<String, String>? by mutableStateOf(null)
     var pendingPair: PairLink? by mutableStateOf(null)
 
     private var backgroundSince = 0L
@@ -64,6 +68,8 @@ class Session(val vault: Vault) {
     /** The server no longer accepts this phone, or the user unpaired it. */
     fun signedOut(message: String?) {
         vault.clear()
+        pendingDocument = null
+        onSignedOut()
         wipeMemory()
         phase = Phase.Pairing(message)
     }

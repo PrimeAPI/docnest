@@ -29,6 +29,7 @@ from apps.core.api import overview
 from apps.core.auth import require_recent_auth
 from apps.documents import api as documents
 from apps.documents import crypto_fields
+from apps.mobile import push
 from apps.mobile.auth import TOKEN_KIND, hash_code, new_code
 from apps.mobile.models import MobileDevice, MobilePairing
 from apps.paper import api as paper
@@ -219,6 +220,51 @@ def logout(request: HttpRequest) -> dict[str, bool]:
     device: MobileDevice = request.mobile_device  # type: ignore[attr-defined]
     MobileDevice.objects.filter(pk=device.pk).update(revoked_at=timezone.now())
     audit("mobile.device_unpaired", request=request, target=device.name)
+    return {"ok": True}
+
+
+# --- Notifications ------------------------------------------------------------------------------
+
+
+class PushKeyOut(Schema):
+    key: str  # the server's public key (VAPID) the phone registers with at the push service
+
+
+class PushIn(Schema):
+    endpoint: str = Field(max_length=1000)
+    p256dh: str = Field(max_length=100)
+    auth: str = Field(max_length=50)
+
+
+@router.get("/push", response=PushKeyOut)
+def push_key(request: HttpRequest) -> PushKeyOut:
+    return PushKeyOut(key=push.public_key())
+
+
+@router.put("/push")
+def push_register(request: HttpRequest, data: PushIn) -> dict[str, bool]:
+    """Send this phone notifications about new documents from now on."""
+    if not push.valid_registration(data.endpoint, data.p256dh, data.auth):
+        raise HttpError(422, "This push registration is not valid.")
+    device: MobileDevice = request.mobile_device  # type: ignore[attr-defined]
+    MobileDevice.objects.filter(pk=device.pk).update(
+        push_endpoint=data.endpoint, push_p256dh=data.p256dh, push_auth=data.auth
+    )
+    return {"ok": True}
+
+
+@router.post("/push/test")
+def push_test(request: HttpRequest) -> dict[str, bool]:
+    """Send this phone a notification now, the same way as for a new document."""
+    device: MobileDevice = request.mobile_device  # type: ignore[attr-defined]
+    try:
+        if not device.push_endpoint:
+            raise push.PushGone
+        push.send(device, {"title": "Notifications work", "sender": "This is a test from your DocNest"})
+    except push.PushGone as exc:
+        raise HttpError(409, "This phone is not registered yet. Reopen the app and try again.") from exc
+    except push.PushFailed as exc:
+        raise HttpError(502, f"Not sent: {exc}.") from exc
     return {"ok": True}
 
 

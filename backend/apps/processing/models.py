@@ -23,6 +23,7 @@ class Job(models.Model):
         ASSIST = "assist"  # changes the AI model proposes for selected documents, on request
         PAGES = "pages"  # picture and fingerprint of each page, for finding pages again
         REVIEW = "review"  # the AI model looks through documents for hours (overnight), on request
+        NOTIFY_PHONE = "notify_phone"  # tell one phone about one new document
 
     class State(models.TextChoices):
         QUEUED = "queued"

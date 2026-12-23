@@ -27,6 +27,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -56,6 +57,7 @@ fun SettingsScreen() {
     var busy by remember { mutableStateOf(false) }
 
     Scaffold(
+        snackbarHost = { SnackbarHost(nav.snackbar) },
         topBar = {
             TopAppBar(
                 title = { Text("Settings") },
@@ -64,17 +66,18 @@ fun SettingsScreen() {
         },
     ) { padding ->
         Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState())) {
-            Item(Icons.Outlined.Person, "Signed in as", phase.username)
-            Item(Icons.Outlined.Dns, "DocNest", Uri.parse(phase.server).host ?: phase.server)
-            Item(Icons.Outlined.Smartphone, "This phone", phase.deviceName)
+            SettingsItem(Icons.Outlined.Person, "Signed in as", phase.username)
+            SettingsItem(Icons.Outlined.Dns, "DocNest", Uri.parse(phase.server).host ?: phase.server)
+            SettingsItem(Icons.Outlined.Smartphone, "This phone", phase.deviceName)
             HorizontalDivider(Modifier.padding(vertical = 8.dp))
-            Item(Icons.Outlined.Sync, "Processing", "Documents DocNest is reading right now, and recent results.") { nav.open(Route.Processing) }
-            Item(Icons.Outlined.Lock, "Lock now", "DocNest also locks itself a minute after you leave it.") { session.lock() }
-            Item(Icons.Outlined.Logout, "Unpair this phone", "Signs this phone out of DocNest.", tint = MaterialTheme.colorScheme.error) {
+            NotificationSettings()
+            SettingsItem(Icons.Outlined.Sync, "Processing", "Documents DocNest is reading right now, and recent results.") { nav.open(Route.Processing) }
+            SettingsItem(Icons.Outlined.Lock, "Lock now", "DocNest also locks itself a minute after you leave it.") { session.lock() }
+            SettingsItem(Icons.Outlined.Logout, "Unpair this phone", "Signs this phone out of DocNest.", tint = MaterialTheme.colorScheme.error) {
                 confirmUnpair = true
             }
             HorizontalDivider(Modifier.padding(vertical = 8.dp))
-            Item(
+            SettingsItem(
                 Icons.Outlined.Shield,
                 "Privacy",
                 "Documents are never stored on this phone: they are loaded from your DocNest when you open them and kept " +
@@ -111,7 +114,7 @@ fun SettingsScreen() {
 }
 
 @Composable
-private fun Item(icon: ImageVector, title: String, body: String, tint: Color = Color.Unspecified, onClick: (() -> Unit)? = null) {
+fun SettingsItem(icon: ImageVector, title: String, body: String, tint: Color = Color.Unspecified, onClick: (() -> Unit)? = null) {
     Row(
         Modifier.fillMaxWidth().let { if (onClick != null) it.clickable(onClick = onClick) else it }.padding(horizontal = 20.dp, vertical = 14.dp),
         verticalAlignment = Alignment.Top,

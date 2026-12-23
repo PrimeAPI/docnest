@@ -1,5 +1,7 @@
 package app.docnest.android.ui
 
+import app.docnest.android.push.Push
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -99,7 +101,11 @@ fun InboxScreen(padding: PaddingValues) {
     val nav = LocalNav.current
     val session = LocalSession.current
     val scope = rememberCoroutineScope()
-    val inbox = rememberLoad(nav.version) { api.inbox() }
+    val context = LocalContext.current
+    val inbox = rememberLoad(nav.version) {
+        val asOf = System.currentTimeMillis()
+        api.inbox().also { Push.keepOnly(context, it.items.map { i -> i.document.id }.toSet(), asOf) }
+    }
     val items = remember { mutableStateListOf<InboxItem>() }
     var picking by remember { mutableStateOf<InboxItem?>(null) }
     var editing by remember { mutableStateOf<InboxItem?>(null) }

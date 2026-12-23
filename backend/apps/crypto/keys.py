@@ -23,6 +23,7 @@ class Purpose:
     INDEX = "index"  # blind index HMAC
     TOKENS = "tokens"  # misc keyed hashing (e.g. idempotency keys)
     TOTP = "totp"  # TOTP secrets at rest
+    PUSH = "push"  # signing key for notifications to phones
 
 
 def _master_key() -> bytes:
