@@ -31,7 +31,9 @@ jobs:
           uv export --frozen --no-dev --no-hashes -o /tmp/requirements.txt
           # Audit CPU wheels against their matching upstream PyPI releases.
           sed -E -i 's/^(torch(vision)?==[^+[:space:]]+)\+cpu/\1/' /tmp/requirements.txt
-          pipx run pip-audit -r /tmp/requirements.txt --strict --no-deps --disable-pip
+          # CVE-2026-137940: a crash in Pillow's ImageMath, which neither DocNest nor its dependencies use.
+          # No fixed release exists yet (13.0.0 is the newest); remove this once there is one.
+          pipx run pip-audit -r /tmp/requirements.txt --strict --no-deps --disable-pip --ignore-vuln CVE-2026-137940
       - uses: pnpm/action-setup@v4
         with:
           package_json_file: frontend/package.json
