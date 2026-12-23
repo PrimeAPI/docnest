@@ -179,7 +179,7 @@ export function PaperCard({ doc }: { doc: DocumentDetail }) {
 
   return (
     <Card className="p-3 text-sm">
-      <h4 className="mb-2 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+      <h4 className="mb-2 flex items-center gap-1.5 text-xs font-semibold text-muted-foreground">
         <Archive className="size-3.5" /> Paper original
       </h4>
       {!paper.has_paper ? (

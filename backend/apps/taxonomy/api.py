@@ -6,19 +6,19 @@ from uuid import UUID
 
 from django.db import IntegrityError, transaction
 from django.db.models import Count, Q
+from django.db.models.functions import Lower
 from django.http import HttpRequest
 from django.utils.text import slugify
 from ninja import Field, Router, Schema
 from ninja.errors import HttpError
 
 from apps.analysis.analyze import DISMISSED_TAGS_KEY
-from apps.analysis.series import refresh_series
 from apps.audit.service import audit
 from apps.documents import crypto_fields
 from apps.documents.models import Document
 from apps.processing import queue
 from apps.processing.models import Job, SystemState
-from apps.taxonomy import filing, inbox_filing
+from apps.taxonomy import filing, inbox_filing, senders
 from apps.taxonomy.models import (
     Correspondent,
     DocumentType,
@@ -26,11 +26,16 @@ from apps.taxonomy.models import (
     FilingSuggestion,
     Folder,
     MatchRule,
-    Series,
     Tag,
     TagAlias,
 )
-from apps.taxonomy.services import folder_paths, folder_subtree, merge_tags, normalize_label
+from apps.taxonomy.services import (
+    folder_paths,
+    folder_subtree,
+    merge_correspondents,
+    merge_tags,
+    normalize_label,
+)
 
 router = Router(tags=["taxonomy"])
 
@@ -98,45 +103,17 @@ class CorrespondentOut(Schema):
     document_count: int
 
 
+class DuplicateSenderOut(Schema):
+    id: int
+    name: str
+    document_count: int
+    target_id: int
+    target: str
+
+
 class CorrespondentPatch(Schema):
     name: str | None = None
     aliases: list[str] | None = None
-
-
-class SeriesMemberOut(Schema):
-    id: UUID
-    title: str
-    period_label: str
-    document_date: date | None
-    status: str
-
-
-class SeriesOut(Schema):
-    id: int
-    name: str
-    cadence: str
-    is_suggested: bool
-    correspondent: str | None
-    document_type: str | None
-    document_count: int
-    latest_date: date | None
-
-
-class SeriesDetail(SeriesOut):
-    members: list[SeriesMemberOut]
-    missing_periods: list[str]
-
-
-class SeriesPatch(Schema):
-    name: str | None = None
-    cadence: str | None = None
-    confirm: bool = False
-
-
-class SeriesIn(Schema):
-    name: str
-    correspondent_id: int | None = None
-    document_type_id: int | None = None
 
 
 class RuleOut(Schema):
@@ -381,6 +358,15 @@ def filing_preferences(request: HttpRequest) -> FilingOptionsOut:
     return _options_out(filing.load_preferences())
 
 
+@router.put("/filing/preferences", response=FilingOptionsOut)
+def save_filing_preferences(request: HttpRequest, data: FilingOptionsOut) -> FilingOptionsOut:
+    """Applied to the suggestions for new documents, and the default for requested ones."""
+    options = filing.Options(data.instructions, data.year_folders, data.new_folders)
+    filing.save_preferences(options)
+    audit("filing.preferences", request=request)
+    return _options_out(options)
+
+
 @router.post("/filing/suggestions", response=FilingProposalOut)
 def suggest_filing(request: HttpRequest, data: FilingSuggestIn) -> FilingProposalOut:
     """Start grouping the selected documents into subfolders; poll the result."""
@@ -417,13 +403,17 @@ def apply_filing(request: HttpRequest, data: FilingApplyIn) -> dict[str, int]:
 # --- Filing suggestions for new documents (the inbox) -----------------------------
 
 
+class InboxFilingDocOut(FilingDocOut):
+    reason: str  # why it belongs there; may quote titles
+
+
 class InboxFilingGroupOut(Schema):
     anchor_id: int | None  # deepest existing folder of the target; null = top level
     anchor_path: str
     new: list[str]  # folders approving creates below the anchor
     reasons: list[str]
     named_by: str  # "ai" when the AI model chose the target of any of its documents
-    documents: list[FilingDocOut]
+    documents: list[InboxFilingDocOut]
 
 
 class InboxFilingOut(Schema):
@@ -440,8 +430,9 @@ class InboxFilingTargetIn(Schema):
 
 class InboxFilingDecideIn(Schema):
     ids: list[UUID]
-    action: Literal["accept", "dismiss"]
+    action: Literal["accept", "dismiss", "reopen"]  # reopen: offer it again, after an undo
     target: InboxFilingTargetIn | None = None  # accept: somewhere else than suggested
+    status: Literal["done", "todo"] | None = None  # accept: also mark them, which empties the inbox
 
 
 class InboxFilingDecideOut(Schema):
@@ -489,7 +480,8 @@ def inbox_filing_overview(request: HttpRequest) -> InboxFilingOut:
         if s.named_by == "ai":
             group.named_by = "ai"
         group.documents.append(
-            FilingDocOut(
+            InboxFilingDocOut(
+                reason=why,
                 id=d.uuid,
                 title=crypto_fields.get_title(d) or "Processing…",
                 document_date=d.document_date,
@@ -523,9 +515,12 @@ def inbox_filing_decide(request: HttpRequest, data: InboxFilingDecideIn) -> dict
         n = inbox_filing.dismiss(ids)
         audit("filing.inbox_dismissed", request=request, count=n)
         return {"moved": 0, "created": 0, "dismissed": n}
+    if data.action == "reopen":
+        audit("filing.inbox_reopened", request=request, count=inbox_filing.reopen(ids))
+        return {"moved": 0, "created": 0, "dismissed": 0}
     target = (data.target.anchor_id, data.target.new) if data.target else None
     try:
-        moved, created = inbox_filing.accept(ids, target)
+        moved, created = inbox_filing.accept(ids, target, status=data.status)
     except filing.ApplyError as exc:
         raise HttpError(400, str(exc)) from exc
     audit("filing.inbox_accepted", request=request, count=moved, folders_created=created)
@@ -682,7 +677,9 @@ def delete_tag(request: HttpRequest, tag_id: int) -> dict[str, bool]:
 
 @router.get("/correspondents", response=list[CorrespondentOut])
 def list_correspondents(request: HttpRequest) -> list[CorrespondentOut]:
-    qs = Correspondent.objects.annotate(n=Count("document", filter=Q(document__deleted_at__isnull=True)))
+    qs = Correspondent.objects.annotate(
+        n=Count("document", filter=Q(document__deleted_at__isnull=True))
+    ).order_by(Lower("name"))
     return [CorrespondentOut(id=c.pk, name=c.name, aliases=c.aliases, document_count=c.n) for c in qs]
 
 
@@ -694,6 +691,17 @@ def create_correspondent(request: HttpRequest, data: NamedIn) -> CorrespondentOu
     except IntegrityError as exc:
         raise HttpError(400, "This correspondent exists") from exc
     return CorrespondentOut(id=c.pk, name=c.name, aliases=[], document_count=0)
+
+
+@router.get("/correspondents/duplicates", response=list[DuplicateSenderOut])
+def duplicate_correspondents(request: HttpRequest) -> list[DuplicateSenderOut]:
+    """Senders that look like another spelling of one that is known by a fuller name."""
+    return [
+        DuplicateSenderOut(
+            id=c.pk, name=c.name, document_count=c.document_set.count(), target_id=keep.pk, target=keep.name
+        )
+        for c, keep in senders.duplicates()
+    ]
 
 
 @router.patch("/correspondents/{corr_id}", response=CorrespondentOut)
@@ -721,12 +729,7 @@ def merge_correspondent(request: HttpRequest, corr_id: int, data: MergeIn) -> Co
     target = Correspondent.objects.filter(pk=data.target_id).first()
     if source is None or target is None or source.pk == target.pk:
         raise HttpError(404, "Not found")
-    with transaction.atomic():
-        Document.objects.filter(correspondent=source).update(correspondent=target)
-        Series.objects.filter(correspondent=source).update(correspondent=target)
-        target.aliases = sorted(set(target.aliases) | {source.name} | set(source.aliases))
-        target.save()
-        source.delete()
+    merge_correspondents(source, target)
     return CorrespondentOut(
         id=target.pk, name=target.name, aliases=target.aliases, document_count=target.document_set.count()
     )
@@ -737,120 +740,6 @@ def delete_correspondent(request: HttpRequest, corr_id: int) -> dict[str, bool]:
     deleted, _ = Correspondent.objects.filter(pk=corr_id).delete()
     if not deleted:
         raise HttpError(404, "Not found")
-    return {"ok": True}
-
-
-# --- Series -------------------------------------------------------------------------
-
-
-def _series_out(s: Series, n: int, latest: date | None) -> SeriesOut:
-    return SeriesOut(
-        id=s.pk,
-        name=s.name,
-        cadence=s.cadence,
-        is_suggested=s.is_suggested,
-        correspondent=s.correspondent.name if s.correspondent else None,
-        document_type=s.document_type.name if s.document_type else None,
-        document_count=n,
-        latest_date=latest,
-    )
-
-
-def _missing_periods(dates: list[date], cadence: str) -> list[str]:
-    from apps.analysis.series import period_label
-
-    if cadence != Series.Cadence.MONTHLY or len(dates) < 2:
-        return []
-    present = {(d.year, d.month) for d in dates}
-    start, end = min(dates), max(dates)
-    out = []
-    y, m = start.year, start.month
-    while (y, m) <= (end.year, end.month):
-        if (y, m) not in present:
-            out.append(period_label(date(y, m, 1), cadence))
-        m += 1
-        if m > 12:
-            y, m = y + 1, 1
-    return out[:24]
-
-
-@router.get("/series", response=list[SeriesOut])
-def list_series(request: HttpRequest) -> list[SeriesOut]:
-    from django.db.models import Max
-
-    qs = Series.objects.select_related("correspondent", "document_type").annotate(
-        n=Count("documents", filter=ACTIVE), latest=Max("documents__document_date")
-    )
-    return [_series_out(s, s.n, s.latest) for s in qs if s.n > 0 or not s.is_suggested]
-
-
-@router.post("/series", response=SeriesOut)
-def create_series(request: HttpRequest, data: SeriesIn) -> SeriesOut:
-    s = Series.objects.create(
-        name=_clean_name(data.name, 150),
-        correspondent_id=data.correspondent_id,
-        document_type_id=data.document_type_id,
-    )
-    return _series_out(s, 0, None)
-
-
-@router.get("/series/{series_id}", response=SeriesDetail)
-def series_detail(request: HttpRequest, series_id: int) -> SeriesDetail:
-    s = Series.objects.select_related("correspondent", "document_type").filter(pk=series_id).first()
-    if s is None:
-        raise HttpError(404, "Not found")
-    members = list(s.documents.filter(deleted_at__isnull=True).order_by("-document_date", "-uploaded_at"))
-    dates = [m.document_date for m in members if m.document_date]
-    base = _series_out(s, len(members), max(dates) if dates else None)
-    return SeriesDetail(
-        **base.dict(),
-        members=[
-            SeriesMemberOut(
-                id=m.uuid,
-                title=crypto_fields.get_title(m),
-                period_label=m.period_label,
-                document_date=m.document_date,
-                status=m.status,
-            )
-            for m in members
-        ],
-        missing_periods=_missing_periods(dates, s.cadence),
-    )
-
-
-@router.patch("/series/{series_id}", response=SeriesOut)
-def update_series(request: HttpRequest, series_id: int, data: SeriesPatch) -> SeriesOut:
-    s = Series.objects.filter(pk=series_id).first()
-    if s is None:
-        raise HttpError(404, "Not found")
-    if data.name is not None:
-        s.name = _clean_name(data.name, 150)
-        s.is_suggested = False
-    if data.cadence is not None:
-        if data.cadence not in Series.Cadence.values:
-            raise HttpError(400, "Invalid cadence")
-        s.cadence = data.cadence
-    if data.confirm:
-        s.is_suggested = False
-    s.save()
-    if data.cadence is not None:
-        from apps.analysis.series import period_label
-
-        for m in s.documents.all():
-            Document.objects.filter(pk=m.pk).update(period_label=period_label(m.document_date, s.cadence))
-    else:
-        refresh_series(s)
-    s.refresh_from_db()
-    return _series_out(s, s.documents.count(), None)
-
-
-@router.delete("/series/{series_id}")
-def delete_series(request: HttpRequest, series_id: int) -> dict[str, bool]:
-    s = Series.objects.filter(pk=series_id).first()
-    if s is None:
-        raise HttpError(404, "Not found")
-    Document.objects.filter(series=s).update(period_label="")
-    s.delete()
     return {"ok": True}
 
 

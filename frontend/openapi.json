@@ -1122,22 +1122,6 @@
      },
      {
       "in": "query",
-      "name": "series",
-      "schema": {
-       "anyOf": [
-        {
-         "type": "integer"
-        },
-        {
-         "type": "null"
-        }
-       ],
-       "title": "Series"
-      },
-      "required": false
-     },
-     {
-      "in": "query",
       "name": "status",
       "schema": {
        "items": {
@@ -1454,22 +1438,6 @@
        },
        "title": "Tag",
        "type": "array"
-      },
-      "required": false
-     },
-     {
-      "in": "query",
-      "name": "series",
-      "schema": {
-       "anyOf": [
-        {
-         "type": "integer"
-        },
-        {
-         "type": "null"
-        }
-       ],
-       "title": "Series"
       },
       "required": false
      },
@@ -2143,6 +2111,48 @@
     ]
    }
   },
+  "/api/v1/documents/{doc_id}/similar": {
+   "get": {
+    "operationId": "apps_documents_api_similar_documents",
+    "summary": "Similar Documents",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "doc_id",
+      "schema": {
+       "format": "uuid",
+       "title": "Doc Id",
+       "type": "string"
+      },
+      "required": true
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "$ref": "#/components/schemas/DocumentListItem"
+         },
+         "title": "Response",
+         "type": "array"
+        }
+       }
+      }
+     }
+    },
+    "tags": [
+     "documents"
+    ],
+    "security": [
+     {
+      "MfaSessionAuth": []
+     }
+    ]
+   }
+  },
   "/api/v1/documents/{doc_id}/structure": {
    "get": {
     "operationId": "apps_documents_api_document_structure",
@@ -2672,6 +2682,42 @@
     "tags": [
      "taxonomy"
     ],
+    "security": [
+     {
+      "MfaSessionAuth": []
+     }
+    ]
+   },
+   "put": {
+    "operationId": "apps_taxonomy_api_save_filing_preferences",
+    "summary": "Save Filing Preferences",
+    "parameters": [],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/FilingOptionsOut"
+        }
+       }
+      }
+     }
+    },
+    "description": "Applied to the suggestions for new documents, and the default for requested ones.",
+    "tags": [
+     "taxonomy"
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/FilingOptionsOut"
+       }
+      }
+     },
+     "required": true
+    },
     "security": [
      {
       "MfaSessionAuth": []
@@ -3317,6 +3363,38 @@
     ]
    }
   },
+  "/api/v1/correspondents/duplicates": {
+   "get": {
+    "operationId": "apps_taxonomy_api_duplicate_correspondents",
+    "summary": "Duplicate Correspondents",
+    "parameters": [],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "$ref": "#/components/schemas/DuplicateSenderOut"
+         },
+         "title": "Response",
+         "type": "array"
+        }
+       }
+      }
+     }
+    },
+    "description": "Senders that look like another spelling of one that is known by a fuller name.",
+    "tags": [
+     "taxonomy"
+    ],
+    "security": [
+     {
+      "MfaSessionAuth": []
+     }
+    ]
+   }
+  },
   "/api/v1/correspondents/{corr_id}": {
    "patch": {
     "operationId": "apps_taxonomy_api_update_correspondent",
@@ -3432,182 +3510,6 @@
      },
      "required": true
     },
-    "security": [
-     {
-      "MfaSessionAuth": []
-     }
-    ]
-   }
-  },
-  "/api/v1/series": {
-   "get": {
-    "operationId": "apps_taxonomy_api_list_series",
-    "summary": "List Series",
-    "parameters": [],
-    "responses": {
-     "200": {
-      "description": "OK",
-      "content": {
-       "application/json": {
-        "schema": {
-         "items": {
-          "$ref": "#/components/schemas/SeriesOut"
-         },
-         "title": "Response",
-         "type": "array"
-        }
-       }
-      }
-     }
-    },
-    "tags": [
-     "taxonomy"
-    ],
-    "security": [
-     {
-      "MfaSessionAuth": []
-     }
-    ]
-   },
-   "post": {
-    "operationId": "apps_taxonomy_api_create_series",
-    "summary": "Create Series",
-    "parameters": [],
-    "responses": {
-     "200": {
-      "description": "OK",
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/SeriesOut"
-        }
-       }
-      }
-     }
-    },
-    "tags": [
-     "taxonomy"
-    ],
-    "requestBody": {
-     "content": {
-      "application/json": {
-       "schema": {
-        "$ref": "#/components/schemas/SeriesIn"
-       }
-      }
-     },
-     "required": true
-    },
-    "security": [
-     {
-      "MfaSessionAuth": []
-     }
-    ]
-   }
-  },
-  "/api/v1/series/{series_id}": {
-   "get": {
-    "operationId": "apps_taxonomy_api_series_detail",
-    "summary": "Series Detail",
-    "parameters": [
-     {
-      "in": "path",
-      "name": "series_id",
-      "schema": {
-       "title": "Series Id",
-       "type": "integer"
-      },
-      "required": true
-     }
-    ],
-    "responses": {
-     "200": {
-      "description": "OK",
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/SeriesDetail"
-        }
-       }
-      }
-     }
-    },
-    "tags": [
-     "taxonomy"
-    ],
-    "security": [
-     {
-      "MfaSessionAuth": []
-     }
-    ]
-   },
-   "patch": {
-    "operationId": "apps_taxonomy_api_update_series",
-    "summary": "Update Series",
-    "parameters": [
-     {
-      "in": "path",
-      "name": "series_id",
-      "schema": {
-       "title": "Series Id",
-       "type": "integer"
-      },
-      "required": true
-     }
-    ],
-    "responses": {
-     "200": {
-      "description": "OK",
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/SeriesOut"
-        }
-       }
-      }
-     }
-    },
-    "tags": [
-     "taxonomy"
-    ],
-    "requestBody": {
-     "content": {
-      "application/json": {
-       "schema": {
-        "$ref": "#/components/schemas/SeriesPatch"
-       }
-      }
-     },
-     "required": true
-    },
-    "security": [
-     {
-      "MfaSessionAuth": []
-     }
-    ]
-   },
-   "delete": {
-    "operationId": "apps_taxonomy_api_delete_series",
-    "summary": "Delete Series",
-    "parameters": [
-     {
-      "in": "path",
-      "name": "series_id",
-      "schema": {
-       "title": "Series Id",
-       "type": "integer"
-      },
-      "required": true
-     }
-    ],
-    "responses": {
-     "200": {
-      "description": "OK"
-     }
-    },
-    "tags": [
-     "taxonomy"
-    ],
     "security": [
      {
       "MfaSessionAuth": []
@@ -5461,10 +5363,6 @@
       "title": "Waiting For Storage",
       "type": "integer"
      },
-     "series_suggestions": {
-      "title": "Series Suggestions",
-      "type": "integer"
-     },
      "suggested_tags": {
       "title": "Suggested Tags",
       "type": "integer"
@@ -5483,7 +5381,6 @@
      "failed",
      "processing",
      "waiting_for_storage",
-     "series_suggestions",
      "suggested_tags",
      "paper_pending"
     ],
@@ -7304,17 +7201,6 @@
       "title": "Tag",
       "type": "array"
      },
-     "series": {
-      "anyOf": [
-       {
-        "type": "integer"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "title": "Series"
-     },
      "status": {
       "items": {
        "enum": [
@@ -7496,20 +7382,6 @@
        }
       ]
      },
-     "series": {
-      "anyOf": [
-       {
-        "$ref": "#/components/schemas/RefOut"
-       },
-       {
-        "type": "null"
-       }
-      ]
-     },
-     "period_label": {
-      "title": "Period Label",
-      "type": "string"
-     },
      "tags": {
       "items": {
        "$ref": "#/components/schemas/TagRefOut"
@@ -7558,10 +7430,6 @@
       "title": "Processing Error",
       "type": "string"
      },
-     "has_series_suggestion": {
-      "title": "Has Series Suggestion",
-      "type": "boolean"
-     },
      "score": {
       "anyOf": [
        {
@@ -7590,8 +7458,6 @@
      "folder",
      "document_type",
      "correspondent",
-     "series",
-     "period_label",
      "tags",
      "status",
      "is_important",
@@ -7600,8 +7466,7 @@
      "uploaded_at",
      "page_count",
      "processing_state",
-     "processing_error",
-     "has_series_suggestion"
+     "processing_error"
     ],
     "title": "DocumentListItem",
     "type": "object"
@@ -7958,20 +7823,6 @@
        }
       ]
      },
-     "series": {
-      "anyOf": [
-       {
-        "$ref": "#/components/schemas/RefOut"
-       },
-       {
-        "type": "null"
-       }
-      ]
-     },
-     "period_label": {
-      "title": "Period Label",
-      "type": "string"
-     },
      "tags": {
       "items": {
        "$ref": "#/components/schemas/TagRefOut"
@@ -8020,10 +7871,6 @@
       "title": "Processing Error",
       "type": "string"
      },
-     "has_series_suggestion": {
-      "title": "Has Series Suggestion",
-      "type": "boolean"
-     },
      "score": {
       "anyOf": [
        {
@@ -8039,16 +7886,6 @@
       "anyOf": [
        {
         "$ref": "#/components/schemas/SnippetOut"
-       },
-       {
-        "type": "null"
-       }
-      ]
-     },
-     "series_suggestion": {
-      "anyOf": [
-       {
-        "$ref": "#/components/schemas/RefOut"
        },
        {
         "type": "null"
@@ -8162,8 +7999,6 @@
      "folder",
      "document_type",
      "correspondent",
-     "series",
-     "period_label",
      "tags",
      "status",
      "is_important",
@@ -8173,8 +8008,6 @@
      "page_count",
      "processing_state",
      "processing_error",
-     "has_series_suggestion",
-     "series_suggestion",
      "filing_suggestion",
      "field_sources",
      "extracted",
@@ -8656,32 +8489,6 @@
        }
       ],
       "title": "Is Important"
-     },
-     "series_id": {
-      "anyOf": [
-       {
-        "type": "integer"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "title": "Series Id"
-     },
-     "clear_series": {
-      "default": false,
-      "title": "Clear Series",
-      "type": "boolean"
-     },
-     "accept_series_suggestion": {
-      "default": false,
-      "title": "Accept Series Suggestion",
-      "type": "boolean"
-     },
-     "reject_series_suggestion": {
-      "default": false,
-      "title": "Reject Series Suggestion",
-      "type": "boolean"
      },
      "has_paper": {
       "anyOf": [
@@ -9312,6 +9119,72 @@
     "title": "FilingMoveIn",
     "type": "object"
    },
+   "InboxFilingDocOut": {
+    "properties": {
+     "id": {
+      "format": "uuid",
+      "title": "Id",
+      "type": "string"
+     },
+     "title": {
+      "title": "Title",
+      "type": "string"
+     },
+     "document_date": {
+      "anyOf": [
+       {
+        "format": "date",
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Document Date"
+     },
+     "correspondent": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Correspondent"
+     },
+     "document_type": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Document Type"
+     },
+     "folder_path": {
+      "title": "Folder Path",
+      "type": "string"
+     },
+     "reason": {
+      "title": "Reason",
+      "type": "string"
+     }
+    },
+    "required": [
+     "id",
+     "title",
+     "document_date",
+     "correspondent",
+     "document_type",
+     "folder_path",
+     "reason"
+    ],
+    "title": "InboxFilingDocOut",
+    "type": "object"
+   },
    "InboxFilingGroupOut": {
     "properties": {
      "anchor_id": {
@@ -9349,7 +9222,7 @@
      },
      "documents": {
       "items": {
-       "$ref": "#/components/schemas/FilingDocOut"
+       "$ref": "#/components/schemas/InboxFilingDocOut"
       },
       "title": "Documents",
       "type": "array"
@@ -9433,7 +9306,8 @@
      "action": {
       "enum": [
        "accept",
-       "dismiss"
+       "dismiss",
+       "reopen"
       ],
       "title": "Action",
       "type": "string"
@@ -9447,6 +9321,21 @@
         "type": "null"
        }
       ]
+     },
+     "status": {
+      "anyOf": [
+       {
+        "enum": [
+         "done",
+         "todo"
+        ],
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Status"
      }
     },
     "required": [
@@ -9678,6 +9567,39 @@
     "title": "CorrespondentOut",
     "type": "object"
    },
+   "DuplicateSenderOut": {
+    "properties": {
+     "id": {
+      "title": "Id",
+      "type": "integer"
+     },
+     "name": {
+      "title": "Name",
+      "type": "string"
+     },
+     "document_count": {
+      "title": "Document Count",
+      "type": "integer"
+     },
+     "target_id": {
+      "title": "Target Id",
+      "type": "integer"
+     },
+     "target": {
+      "title": "Target",
+      "type": "string"
+     }
+    },
+    "required": [
+     "id",
+     "name",
+     "document_count",
+     "target_id",
+     "target"
+    ],
+    "title": "DuplicateSenderOut",
+    "type": "object"
+   },
    "CorrespondentPatch": {
     "properties": {
      "name": {
@@ -9707,272 +9629,6 @@
      }
     },
     "title": "CorrespondentPatch",
-    "type": "object"
-   },
-   "SeriesOut": {
-    "properties": {
-     "id": {
-      "title": "Id",
-      "type": "integer"
-     },
-     "name": {
-      "title": "Name",
-      "type": "string"
-     },
-     "cadence": {
-      "title": "Cadence",
-      "type": "string"
-     },
-     "is_suggested": {
-      "title": "Is Suggested",
-      "type": "boolean"
-     },
-     "correspondent": {
-      "anyOf": [
-       {
-        "type": "string"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "title": "Correspondent"
-     },
-     "document_type": {
-      "anyOf": [
-       {
-        "type": "string"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "title": "Document Type"
-     },
-     "document_count": {
-      "title": "Document Count",
-      "type": "integer"
-     },
-     "latest_date": {
-      "anyOf": [
-       {
-        "format": "date",
-        "type": "string"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "title": "Latest Date"
-     }
-    },
-    "required": [
-     "id",
-     "name",
-     "cadence",
-     "is_suggested",
-     "correspondent",
-     "document_type",
-     "document_count",
-     "latest_date"
-    ],
-    "title": "SeriesOut",
-    "type": "object"
-   },
-   "SeriesIn": {
-    "properties": {
-     "name": {
-      "title": "Name",
-      "type": "string"
-     },
-     "correspondent_id": {
-      "anyOf": [
-       {
-        "type": "integer"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "title": "Correspondent Id"
-     },
-     "document_type_id": {
-      "anyOf": [
-       {
-        "type": "integer"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "title": "Document Type Id"
-     }
-    },
-    "required": [
-     "name"
-    ],
-    "title": "SeriesIn",
-    "type": "object"
-   },
-   "SeriesDetail": {
-    "properties": {
-     "id": {
-      "title": "Id",
-      "type": "integer"
-     },
-     "name": {
-      "title": "Name",
-      "type": "string"
-     },
-     "cadence": {
-      "title": "Cadence",
-      "type": "string"
-     },
-     "is_suggested": {
-      "title": "Is Suggested",
-      "type": "boolean"
-     },
-     "correspondent": {
-      "anyOf": [
-       {
-        "type": "string"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "title": "Correspondent"
-     },
-     "document_type": {
-      "anyOf": [
-       {
-        "type": "string"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "title": "Document Type"
-     },
-     "document_count": {
-      "title": "Document Count",
-      "type": "integer"
-     },
-     "latest_date": {
-      "anyOf": [
-       {
-        "format": "date",
-        "type": "string"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "title": "Latest Date"
-     },
-     "members": {
-      "items": {
-       "$ref": "#/components/schemas/SeriesMemberOut"
-      },
-      "title": "Members",
-      "type": "array"
-     },
-     "missing_periods": {
-      "items": {
-       "type": "string"
-      },
-      "title": "Missing Periods",
-      "type": "array"
-     }
-    },
-    "required": [
-     "id",
-     "name",
-     "cadence",
-     "is_suggested",
-     "correspondent",
-     "document_type",
-     "document_count",
-     "latest_date",
-     "members",
-     "missing_periods"
-    ],
-    "title": "SeriesDetail",
-    "type": "object"
-   },
-   "SeriesMemberOut": {
-    "properties": {
-     "id": {
-      "format": "uuid",
-      "title": "Id",
-      "type": "string"
-     },
-     "title": {
-      "title": "Title",
-      "type": "string"
-     },
-     "period_label": {
-      "title": "Period Label",
-      "type": "string"
-     },
-     "document_date": {
-      "anyOf": [
-       {
-        "format": "date",
-        "type": "string"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "title": "Document Date"
-     },
-     "status": {
-      "title": "Status",
-      "type": "string"
-     }
-    },
-    "required": [
-     "id",
-     "title",
-     "period_label",
-     "document_date",
-     "status"
-    ],
-    "title": "SeriesMemberOut",
-    "type": "object"
-   },
-   "SeriesPatch": {
-    "properties": {
-     "name": {
-      "anyOf": [
-       {
-        "type": "string"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "title": "Name"
-     },
-     "cadence": {
-      "anyOf": [
-       {
-        "type": "string"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "title": "Cadence"
-     },
-     "confirm": {
-      "default": false,
-      "title": "Confirm",
-      "type": "boolean"
-     }
-    },
-    "title": "SeriesPatch",
     "type": "object"
    },
    "RuleOut": {

@@ -748,6 +748,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/documents/{doc_id}/similar": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Similar Documents */
+        get: operations["apps_documents_api_similar_documents"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/documents/{doc_id}/structure": {
         parameters: {
             query?: never;
@@ -933,7 +950,11 @@ export interface paths {
          * @description The instructions and switches saved as the default for suggestions.
          */
         get: operations["apps_taxonomy_api_filing_preferences"];
-        put?: never;
+        /**
+         * Save Filing Preferences
+         * @description Applied to the suggestions for new documents, and the default for requested ones.
+         */
+        put: operations["apps_taxonomy_api_save_filing_preferences"];
         post?: never;
         delete?: never;
         options?: never;
@@ -1179,6 +1200,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/correspondents/duplicates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Duplicate Correspondents
+         * @description Senders that look like another spelling of one that is known by a fuller name.
+         */
+        get: operations["apps_taxonomy_api_duplicate_correspondents"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/correspondents/{corr_id}": {
         parameters: {
             query?: never;
@@ -1212,43 +1253,6 @@ export interface paths {
         options?: never;
         head?: never;
         patch?: never;
-        trace?: never;
-    };
-    "/api/v1/series": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** List Series */
-        get: operations["apps_taxonomy_api_list_series"];
-        put?: never;
-        /** Create Series */
-        post: operations["apps_taxonomy_api_create_series"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/series/{series_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Series Detail */
-        get: operations["apps_taxonomy_api_series_detail"];
-        put?: never;
-        post?: never;
-        /** Delete Series */
-        delete: operations["apps_taxonomy_api_delete_series"];
-        options?: never;
-        head?: never;
-        /** Update Series */
-        patch: operations["apps_taxonomy_api_update_series"];
         trace?: never;
     };
     "/api/v1/rules": {
@@ -2072,8 +2076,6 @@ export interface components {
             processing: number;
             /** Waiting For Storage */
             waiting_for_storage: number;
-            /** Series Suggestions */
-            series_suggestions: number;
             /** Suggested Tags */
             suggested_tags: number;
             /** Paper Pending */
@@ -2709,8 +2711,6 @@ export interface components {
             correspondent?: number[];
             /** Tag */
             tag?: number[];
-            /** Series */
-            series?: number | null;
             /** Status */
             status?: ("new" | "todo" | "done")[];
             /** Important */
@@ -2763,9 +2763,6 @@ export interface components {
             folder: components["schemas"]["FolderRefOut"] | null;
             document_type: components["schemas"]["RefOut"] | null;
             correspondent: components["schemas"]["RefOut"] | null;
-            series: components["schemas"]["RefOut"] | null;
-            /** Period Label */
-            period_label: string;
             /** Tags */
             tags: components["schemas"]["TagRefOut"][];
             /** Status */
@@ -2787,8 +2784,6 @@ export interface components {
             processing_state: string;
             /** Processing Error */
             processing_error: string;
-            /** Has Series Suggestion */
-            has_series_suggestion: boolean;
             /** Score */
             score?: number | null;
             snippet?: components["schemas"]["SnippetOut"] | null;
@@ -2897,9 +2892,6 @@ export interface components {
             folder: components["schemas"]["FolderRefOut"] | null;
             document_type: components["schemas"]["RefOut"] | null;
             correspondent: components["schemas"]["RefOut"] | null;
-            series: components["schemas"]["RefOut"] | null;
-            /** Period Label */
-            period_label: string;
             /** Tags */
             tags: components["schemas"]["TagRefOut"][];
             /** Status */
@@ -2921,12 +2913,9 @@ export interface components {
             processing_state: string;
             /** Processing Error */
             processing_error: string;
-            /** Has Series Suggestion */
-            has_series_suggestion: boolean;
             /** Score */
             score?: number | null;
             snippet?: components["schemas"]["SnippetOut"] | null;
-            series_suggestion: components["schemas"]["RefOut"] | null;
             filing_suggestion: components["schemas"]["FilingSuggestionOut"] | null;
             /** Field Sources */
             field_sources: {
@@ -3121,23 +3110,6 @@ export interface components {
             status?: ("new" | "todo" | "done") | null;
             /** Is Important */
             is_important?: boolean | null;
-            /** Series Id */
-            series_id?: number | null;
-            /**
-             * Clear Series
-             * @default false
-             */
-            clear_series: boolean;
-            /**
-             * Accept Series Suggestion
-             * @default false
-             */
-            accept_series_suggestion: boolean;
-            /**
-             * Reject Series Suggestion
-             * @default false
-             */
-            reject_series_suggestion: boolean;
             /** Has Paper */
             has_paper?: boolean | null;
             /** Paper Location Id */
@@ -3373,6 +3345,26 @@ export interface components {
              */
             new: string[];
         };
+        /** InboxFilingDocOut */
+        InboxFilingDocOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Title */
+            title: string;
+            /** Document Date */
+            document_date: string | null;
+            /** Correspondent */
+            correspondent: string | null;
+            /** Document Type */
+            document_type: string | null;
+            /** Folder Path */
+            folder_path: string;
+            /** Reason */
+            reason: string;
+        };
         /** InboxFilingGroupOut */
         InboxFilingGroupOut: {
             /** Anchor Id */
@@ -3386,7 +3378,7 @@ export interface components {
             /** Named By */
             named_by: string;
             /** Documents */
-            documents: components["schemas"]["FilingDocOut"][];
+            documents: components["schemas"]["InboxFilingDocOut"][];
         };
         /** InboxFilingOut */
         InboxFilingOut: {
@@ -3416,8 +3408,10 @@ export interface components {
              * Action
              * @enum {string}
              */
-            action: "accept" | "dismiss";
+            action: "accept" | "dismiss" | "reopen";
             target?: components["schemas"]["InboxFilingTargetIn"] | null;
+            /** Status */
+            status?: ("done" | "todo") | null;
         };
         /** InboxFilingTargetIn */
         InboxFilingTargetIn: {
@@ -3497,91 +3491,25 @@ export interface components {
             /** Document Count */
             document_count: number;
         };
+        /** DuplicateSenderOut */
+        DuplicateSenderOut: {
+            /** Id */
+            id: number;
+            /** Name */
+            name: string;
+            /** Document Count */
+            document_count: number;
+            /** Target Id */
+            target_id: number;
+            /** Target */
+            target: string;
+        };
         /** CorrespondentPatch */
         CorrespondentPatch: {
             /** Name */
             name?: string | null;
             /** Aliases */
             aliases?: string[] | null;
-        };
-        /** SeriesOut */
-        SeriesOut: {
-            /** Id */
-            id: number;
-            /** Name */
-            name: string;
-            /** Cadence */
-            cadence: string;
-            /** Is Suggested */
-            is_suggested: boolean;
-            /** Correspondent */
-            correspondent: string | null;
-            /** Document Type */
-            document_type: string | null;
-            /** Document Count */
-            document_count: number;
-            /** Latest Date */
-            latest_date: string | null;
-        };
-        /** SeriesIn */
-        SeriesIn: {
-            /** Name */
-            name: string;
-            /** Correspondent Id */
-            correspondent_id?: number | null;
-            /** Document Type Id */
-            document_type_id?: number | null;
-        };
-        /** SeriesDetail */
-        SeriesDetail: {
-            /** Id */
-            id: number;
-            /** Name */
-            name: string;
-            /** Cadence */
-            cadence: string;
-            /** Is Suggested */
-            is_suggested: boolean;
-            /** Correspondent */
-            correspondent: string | null;
-            /** Document Type */
-            document_type: string | null;
-            /** Document Count */
-            document_count: number;
-            /** Latest Date */
-            latest_date: string | null;
-            /** Members */
-            members: components["schemas"]["SeriesMemberOut"][];
-            /** Missing Periods */
-            missing_periods: string[];
-        };
-        /** SeriesMemberOut */
-        SeriesMemberOut: {
-            /**
-             * Id
-             * Format: uuid
-             */
-            id: string;
-            /** Title */
-            title: string;
-            /** Period Label */
-            period_label: string;
-            /** Document Date */
-            document_date: string | null;
-            /** Status */
-            status: string;
-        };
-        /** SeriesPatch */
-        SeriesPatch: {
-            /** Name */
-            name?: string | null;
-            /** Cadence */
-            cadence?: string | null;
-            /**
-             * Confirm
-             * @default false
-             */
-            confirm: boolean;
         };
         /** RuleOut */
         RuleOut: {
@@ -5262,7 +5190,6 @@ export interface operations {
                 document_type?: number[];
                 correspondent?: number[];
                 tag?: number[];
-                series?: number | null;
                 status?: ("new" | "todo" | "done")[];
                 important?: boolean | null;
                 unread?: boolean | null;
@@ -5305,7 +5232,6 @@ export interface operations {
                 document_type?: number[];
                 correspondent?: number[];
                 tag?: number[];
-                series?: number | null;
                 status?: ("new" | "todo" | "done")[];
                 important?: boolean | null;
                 unread?: boolean | null;
@@ -5597,6 +5523,28 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TextOut"];
+                };
+            };
+        };
+    };
+    apps_documents_api_similar_documents: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                doc_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DocumentListItem"][];
                 };
             };
         };
@@ -5907,6 +5855,30 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FilingOptionsOut"];
+                };
+            };
+        };
+    };
+    apps_taxonomy_api_save_filing_preferences: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FilingOptionsOut"];
+            };
+        };
         responses: {
             /** @description OK */
             200: {
@@ -6327,6 +6299,26 @@ export interface operations {
             };
         };
     };
+    apps_taxonomy_api_duplicate_correspondents: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DuplicateSenderOut"][];
+                };
+            };
+        };
+    };
     apps_taxonomy_api_delete_correspondent: {
         parameters: {
             query?: never;
@@ -6395,118 +6387,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CorrespondentOut"];
-                };
-            };
-        };
-    };
-    apps_taxonomy_api_list_series: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SeriesOut"][];
-                };
-            };
-        };
-    };
-    apps_taxonomy_api_create_series: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["SeriesIn"];
-            };
-        };
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SeriesOut"];
-                };
-            };
-        };
-    };
-    apps_taxonomy_api_series_detail: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                series_id: number;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SeriesDetail"];
-                };
-            };
-        };
-    };
-    apps_taxonomy_api_delete_series: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                series_id: number;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    apps_taxonomy_api_update_series: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                series_id: number;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["SeriesPatch"];
-            };
-        };
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SeriesOut"];
                 };
             };
         };

@@ -24,7 +24,6 @@ import {
   useCorrespondents,
   useDocument,
   useInvalidateDocuments,
-  useSeriesList,
   useTags,
   useTypes,
   useUpdateDocument,
@@ -51,7 +50,7 @@ import {
 import { Input, Label, Select } from "@/components/ui/input";
 import { ErrorNote, Spinner } from "@/components/ui/misc";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { StatusBadge, TagChip } from "@/features/documents/document-row";
+import { StatusBadge, TagChip, Thumbnail } from "@/features/documents/document-row";
 import { DocumentViewer } from "@/features/documents/document-viewer";
 import { ShareDialog } from "@/features/documents/share-dialog";
 import { FolderSelect } from "@/features/folders/folder-ui";
@@ -89,7 +88,13 @@ export function DocumentPage() {
             <DocumentViewer id={d.id} enhanced={d.enhanced} hiddenPages={d.hidden_page_count} version={`${d.page_count}-${d.processing_state}-${d.visible_pages.join(",")}`} />
           ) : (
             <div className="flex h-full flex-col items-center justify-center gap-2 text-sm text-muted-foreground">
-              <Spinner className="size-6" /> The document is still being processed…
+              {d.processing_state === "failed" ? (
+                "This document could not be read, so there is nothing to show."
+              ) : (
+                <>
+                  <Spinner className="size-6" /> The document is still being processed…
+                </>
+              )}
             </div>
           )}
         </div>
@@ -122,7 +127,6 @@ function SidePanel({ doc }: { doc: DocumentDetail }) {
           </p>
         </div>
       )}
-      {doc.series_suggestion && <SeriesSuggestion doc={doc} />}
       <FilingSuggestionCard doc={doc} />
       <Tabs defaultValue="details">
         <TabsList className="grid w-full grid-cols-3">
@@ -184,14 +188,7 @@ function Header({ doc }: { doc: DocumentDetail }) {
     <div className="mb-4">
       <TitleEditor doc={doc} />
       <div className="mt-2 flex flex-wrap items-center gap-2">
-        <StatusBadge doc={doc} />
-        {doc.series && (
-          <Link to={`/series/${doc.series.id}`}>
-            <Badge variant="outline">
-              <Layers /> {doc.series.name} {doc.period_label && `· ${doc.period_label}`}
-            </Badge>
-          </Link>
-        )}
+        {doc.processing_state !== "done" && <StatusBadge doc={doc} />}
       </div>
       <div className="mt-3 flex flex-wrap items-center gap-2">
         <div className="inline-flex rounded-md border p-0.5">
@@ -200,6 +197,7 @@ function Header({ doc }: { doc: DocumentDetail }) {
               key={s}
               type="button"
               onClick={() => setStatus(s)}
+              aria-pressed={doc.status === s}
               className={cn(
                 "rounded px-3 py-1 text-xs font-medium capitalize transition-colors cursor-pointer",
                 doc.status === s ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-muted",
@@ -334,9 +332,10 @@ function TitleEditor({ doc }: { doc: DocumentDetail }) {
 
 function Provenance({ doc, field }: { doc: DocumentDetail; field: string }) {
   const source = (doc.field_sources as Record<string, string>)[field] ?? "auto";
-  if (source === "user") return null;
+  const value = doc[field as keyof DocumentDetail];
+  if (source === "user" || !value || (Array.isArray(value) && !value.length)) return null;
   return (
-    <span className="ml-1 text-[10px] uppercase tracking-wide text-muted-foreground">
+    <span className="ml-1.5 text-xs text-muted-foreground">
       {source === "scanner" ? "from scanner" : "auto-detected"}
     </span>
   );
@@ -358,7 +357,6 @@ function Details({ doc }: { doc: DocumentDetail }) {
   const update = useUpdateDocument(doc.id);
   const types = useTypes();
   const correspondents = useCorrespondents();
-  const series = useSeriesList();
   const [correspondentText, setCorrespondentText] = useState(doc.correspondent?.name ?? "");
   useEffect(() => setCorrespondentText(doc.correspondent?.name ?? ""), [doc.correspondent?.name]);
 
@@ -439,26 +437,13 @@ function Details({ doc }: { doc: DocumentDetail }) {
       <Field label="Tags" doc={doc} field="tags">
         <TagEditor doc={doc} />
       </Field>
-      <Field label="Series" doc={doc} field="series">
-        <Select
-          value={doc.series?.id ?? ""}
-          onChange={(e) =>
-            update.mutate(e.target.value ? { series_id: Number(e.target.value) } : { clear_series: true })
-          }
-        >
-          <option value="">Not part of a series</option>
-          {series.data?.map((s) => (
-            <option key={s.id} value={s.id}>
-              {s.name}
-            </option>
-          ))}
-        </Select>
-      </Field>
+
+      <Similar id={doc.id} />
 
       <PaperCard doc={doc} />
 
       <Card className="p-3 text-sm">
-        <h4 className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Detected data</h4>
+        <h4 className="mb-2 text-xs font-semibold text-muted-foreground">Detected data</h4>
         {hasDetectedData ? (
           <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">
             {extracted.total_amount != null ? (
@@ -486,7 +471,7 @@ function Details({ doc }: { doc: DocumentDetail }) {
 
       {doc.mail && (
         <Card className="p-3 text-sm">
-          <h4 className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Arrived by email</h4>
+          <h4 className="mb-2 text-xs font-semibold text-muted-foreground">Arrived by email</h4>
           <p className="font-medium">{doc.mail.subject || "(no subject)"}</p>
           <p className="text-xs text-muted-foreground">
             {doc.mail.sender}
@@ -516,7 +501,7 @@ function Details({ doc }: { doc: DocumentDetail }) {
       )}
 
       <Card className="p-3 text-sm">
-        <h4 className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">File details</h4>
+        <h4 className="mb-2 text-xs font-semibold text-muted-foreground">File details</h4>
         <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">
           <dt className="text-muted-foreground">Pages</dt>
           <dd>{doc.page_count || "—"}</dd>
@@ -616,23 +601,36 @@ function TagEditor({ doc }: { doc: DocumentDetail }) {
   );
 }
 
-function SeriesSuggestion({ doc }: { doc: DocumentDetail }) {
-  const update = useUpdateDocument(doc.id);
+/** Other documents about the same matter, to jump between them. */
+function Similar({ id }: { id: string }) {
+  const similar = useQuery({
+    queryKey: ["similar", id],
+    queryFn: () => call(() => client.GET("/api/v1/documents/{doc_id}/similar", { params: { path: { doc_id: id } } })),
+  });
+  if (!similar.data?.length) return null;
   return (
-    <div className="mb-4 rounded-md border bg-accent/50 p-3 text-sm">
-      <div className="flex items-center gap-2 font-medium">
-        <Layers className="size-4" /> Part of “{doc.series_suggestion?.name}”?
-      </div>
-      <p className="mt-1 text-xs text-muted-foreground">This looks like another document of an existing series.</p>
-      <div className="mt-2 flex gap-2">
-        <Button size="sm" onClick={() => update.mutate({ accept_series_suggestion: true })}>
-          <Check /> Yes, add it
-        </Button>
-        <Button size="sm" variant="outline" onClick={() => update.mutate({ reject_series_suggestion: true })}>
-          No
-        </Button>
-      </div>
-    </div>
+    <section aria-labelledby="similar">
+      <h3 id="similar" className="mb-1 text-sm font-semibold">
+        Similar documents
+      </h3>
+      <ul className="divide-y border-y">
+        {similar.data.map((d) => (
+          <li key={d.id}>
+            <Link to={`/documents/${d.id}`} className="flex items-center gap-3 py-2 hover:bg-muted focus-visible:bg-muted">
+              <Thumbnail doc={d} className="h-12 w-9" />
+              <span className="min-w-0 flex-1">
+                <span className="block truncate text-sm font-medium" title={d.title}>
+                  {d.title}
+                </span>
+                <span className="block truncate text-xs text-muted-foreground">
+                  {[d.correspondent?.name, d.document_date && formatDate(d.document_date)].filter(Boolean).join(", ")}
+                </span>
+              </span>
+            </Link>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
 
@@ -655,9 +653,9 @@ function OcrText({ id }: { id: string }) {
 function HistoryTab({ doc }: { doc: DocumentDetail }) {
   return (
     <div className="flex flex-col gap-2 text-sm">
-      <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Changes</h3>
+      <h3 className="text-xs font-semibold text-muted-foreground">Changes</h3>
       <AlterationHistory id={doc.id} />
-      <h3 className="mt-3 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Processing</h3>
+      <h3 className="mt-3 text-xs font-semibold text-muted-foreground">Processing</h3>
       <p className="text-xs text-muted-foreground">
         Processing stage: <span className="font-medium text-foreground">{doc.processing_stage}</span> · OCR backend:{" "}
         <span className="font-medium text-foreground">{doc.ocr_backend}</span>

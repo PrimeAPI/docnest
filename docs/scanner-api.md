@@ -103,7 +103,7 @@ Until assembly, the uploaded files are kept **encrypted** in the intake volume l
 
 | Field | Required | Default | Description |
 |---|---|---|---|
-| `bucket` | no | – | Folder to file the document in, as a path: `Private`, `Private/Taxes/2024`. Matched case-insensitively against the folders under *Filing*; **missing folders are created**. Empty → the document stays unfiled. Max 10 levels. |
+| `bucket` | no | – | Folder to file the document in, as a path: `Private`, `Private/Taxes/2024`. Matched case-insensitively against the folders under *Folders*; **missing folders are created**. Empty → the document stays unfiled. Max 10 levels. |
 | `document_type` | no | `auto` | Type slug/name (`mail`, `contract`, `invoice`, `notice`, `statement`, `other`) or `auto` to let DocNest decide. |
 | `todo` | no | `false` | `true` → the document starts with status *Todo*. |
 | `important` | no | `false` | `true` → marked important. |

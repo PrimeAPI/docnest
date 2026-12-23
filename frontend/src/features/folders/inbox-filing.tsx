@@ -1,19 +1,19 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, ChevronRight, FolderInput, FolderPlus, Loader2, Sparkles, X } from "lucide-react";
-import { useEffect, useState } from "react";
-import { Link } from "react-router";
+import { Check, ChevronRight, FolderInput, FolderPlus } from "lucide-react";
+import { useState } from "react";
 import { toast } from "sonner";
 import { call, client, type Schemas } from "@/api/client";
-import { type DocumentDetail, useInvalidateDocuments } from "@/api/queries";
+import { type DocumentDetail, type DocumentListItem, useInvalidateDocuments } from "@/api/queries";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
-import { Input } from "@/components/ui/input";
-import { FolderSelect } from "@/features/folders/folder-ui";
-import { formatDate } from "@/lib/utils";
+import { Label, Textarea } from "@/components/ui/input";
+import { ErrorNote, Spinner } from "@/components/ui/misc";
+import { MoveToFolderDialog } from "@/features/folders/folder-ui";
 
-type Group = Schemas["InboxFilingGroupOut"];
+export type FilingGroup = Schemas["InboxFilingGroupOut"];
+export type FilingStatus = "done" | "todo";
 type Target = { anchor_id: number | null; new: string[] };
 
 const inboxFilingKey = ["inbox-filing"] as const;
@@ -29,20 +29,52 @@ export function useInboxFiling() {
   });
 }
 
-/** Approve (move, creating folders) or dismiss the suggestions of some documents. */
+type Decision = {
+  ids: string[];
+  action: "accept" | "dismiss";
+  target?: Target;
+  /** Also set it: "done" takes the documents out of the inbox. */
+  status?: FilingStatus;
+  /** The documents as they were, to offer Undo. */
+  previous?: Pick<DocumentListItem, "id" | "status" | "folder">[];
+};
+
+/** Confirm suggestions (move, creating folders) or dismiss them. */
 export function useDecideFiling() {
   const qc = useQueryClient();
   const invalidate = useInvalidateDocuments();
-  return useMutation({
-    mutationFn: (body: { ids: string[]; action: "accept" | "dismiss"; target?: Target }) =>
-      call(() => client.POST("/api/v1/filing/inbox/decide", { body })),
-    onSuccess: (r, body) => {
-      if (body.action === "accept") {
-        const made = r.created ? `, ${r.created} folder${r.created === 1 ? "" : "s"} created` : "";
-        toast.success(`Filed ${r.moved} document${r.moved === 1 ? "" : "s"}${made}`);
+  const refresh = () => {
+    qc.invalidateQueries({ queryKey: inboxFilingKey });
+    invalidate();
+  };
+  const undo = async (previous: NonNullable<Decision["previous"]>) => {
+    const bulk = (body: Schemas["BulkAction"]) => call(() => client.POST("/api/v1/documents/bulk", { body }));
+    try {
+      for (const folderId of new Set(previous.map((d) => d.folder?.id ?? null))) {
+        const ids = previous.filter((d) => (d.folder?.id ?? null) === folderId).map((d) => d.id);
+        await bulk({ ids, action: "move", folder_id: folderId });
       }
-      qc.invalidateQueries({ queryKey: inboxFilingKey });
-      invalidate();
+      for (const status of new Set(previous.map((d) => d.status))) {
+        const ids = previous.filter((d) => d.status === status).map((d) => d.id);
+        await bulk({ ids, action: `status_${status}` as Schemas["BulkAction"]["action"] });
+      }
+      const ids = previous.filter((d) => d.status === "new").map((d) => d.id);
+      if (ids.length) await call(() => client.POST("/api/v1/filing/inbox/decide", { body: { ids, action: "reopen" } }));
+    } catch (e) {
+      toast.error((e as Error).message);
+    }
+    refresh();
+  };
+  return useMutation({
+    mutationFn: ({ previous: _, ...body }: Decision) => call(() => client.POST("/api/v1/filing/inbox/decide", { body })),
+    onSuccess: (r, { action, ids, previous }) => {
+      if (action === "accept") {
+        const made = r.created ? `, ${r.created} new folder${r.created === 1 ? "" : "s"}` : "";
+        toast.success(`Filed ${ids.length} document${ids.length === 1 ? "" : "s"}${made}`, {
+          action: previous && { label: "Undo", onClick: () => void undo(previous) },
+        });
+      }
+      refresh();
     },
     onError: (err) => toast.error((err as Error).message),
   });
@@ -54,15 +86,15 @@ export function FilingTarget({ anchorPath, names }: { anchorPath: string; names:
   return (
     <span className="flex min-w-0 flex-wrap items-center gap-1">
       {names.length ? (
-        <FolderPlus className="size-4 shrink-0 text-muted-foreground" />
+        <FolderPlus className="size-4 shrink-0 opacity-70" />
       ) : (
-        <FolderInput className="size-4 shrink-0 text-muted-foreground" />
+        <FolderInput className="size-4 shrink-0 opacity-70" />
       )}
       {[...existing, ...names].map((name, i) => (
         // Path segments have no identity of their own: the position is the key.
         <span key={i} className="flex min-w-0 items-center gap-1">
-          {i > 0 && <ChevronRight className="size-3.5 shrink-0 text-muted-foreground" />}
-          <span className={i >= existing.length ? "font-medium" : "text-muted-foreground"}>{name}</span>
+          {i > 0 && <ChevronRight className="size-3.5 shrink-0 opacity-70" />}
+          <span className={i >= existing.length ? "font-medium" : ""}>{name}</span>
           {i >= existing.length && <Badge variant="success">new</Badge>}
         </span>
       ))}
@@ -70,196 +102,144 @@ export function FilingTarget({ anchorPath, names }: { anchorPath: string; names:
   );
 }
 
-/** The inbox section: suggestions by target folder, to approve or dismiss together. */
-export function InboxFilingSection() {
+/** What DocNest does with new documents on its own (Settings → Filing). */
+export function FilingSettingsCard() {
   const qc = useQueryClient();
   const filing = useInboxFiling();
-  const decide = useDecideFiling();
-  const settings = useMutation({
+  const preferences = useQuery({
+    queryKey: ["filing-preferences"],
+    queryFn: () => call(() => client.GET("/api/v1/filing/preferences")),
+  });
+  const onError = (e: Error) => toast.error(e.message);
+  const enable = useMutation({
     mutationFn: (enabled: boolean) => call(() => client.PUT("/api/v1/filing/inbox/settings", { body: { enabled } })),
     onSuccess: (data) => qc.setQueryData(inboxFilingKey, data),
+    onError,
   });
   const planNow = useMutation({
     mutationFn: () => call(() => client.POST("/api/v1/filing/inbox/plan")),
     onSuccess: (data) => qc.setQueryData(inboxFilingKey, data),
+    onError,
   });
+  const save = useMutation({
+    mutationFn: (body: Schemas["FilingOptionsOut"]) => call(() => client.PUT("/api/v1/filing/preferences", { body })),
+    onSuccess: (data) => {
+      qc.setQueryData(["filing-preferences"], data);
+      toast.success("Saved");
+    },
+    onError,
+  });
+  const [instructions, setInstructions] = useState<string | null>(null);
   const data = filing.data;
-  if (!data) return null;
-  const groups = data.groups;
-  const all = groups.flatMap((g) => g.documents.map((d) => d.id));
-  if (!data.enabled && !groups.length) {
-    return (
-      <p className="mb-6 flex items-center gap-2 text-xs text-muted-foreground">
-        <Checkbox checked={false} onCheckedChange={() => settings.mutate(true)} id="inbox-filing-on" />
-        <label htmlFor="inbox-filing-on">Suggest where new documents should be filed</label>
-      </p>
-    );
-  }
+  const options = preferences.data;
+  if (filing.error || preferences.error) return <ErrorNote error={filing.error ?? preferences.error} />;
+  if (!data || !options) return <Spinner />;
+  const text = instructions ?? options.instructions;
+  const changed = text.trim() !== options.instructions;
 
   return (
-    <section className="mb-6">
-      <div className="mb-2 flex flex-wrap items-center gap-2">
-        <h2 className="flex items-center gap-2 text-sm font-medium">
-          <FolderInput className="size-4" /> Filing suggestions
-        </h2>
-        {data.planning && data.waiting > 0 && (
-          <span className="flex items-center gap-1 text-xs text-muted-foreground">
-            <Loader2 className="size-3 animate-spin" /> Working out where {data.waiting} document
-            {data.waiting === 1 ? " goes" : "s go"}…
-          </span>
-        )}
-        {!data.planning && data.waiting > 0 && data.enabled && (
-          <Button size="sm" variant="ghost" className="h-7" onClick={() => planNow.mutate()}>
-            <Sparkles /> Suggest for {data.waiting} more
-          </Button>
-        )}
-        <span className="ml-auto flex items-center gap-3">
-          <label className="flex items-center gap-2 text-xs text-muted-foreground">
-            <Checkbox checked={data.enabled} onCheckedChange={(v) => settings.mutate(v === true)} />
-            Suggest automatically
-          </label>
-          {groups.length > 1 && (
-            <Button size="sm" disabled={decide.isPending} onClick={() => decide.mutate({ ids: all, action: "accept" })}>
-              <Check /> Approve all ({all.length})
-            </Button>
-          )}
-        </span>
-      </div>
-      {groups.length === 0 ? (
-        data.waiting === 0 && (
-          <p className="text-xs text-muted-foreground">
-            Nothing to file: new documents get a suggestion here once they are processed.
-          </p>
-        )
-      ) : (
-        <div className="grid gap-2 lg:grid-cols-2">
-          {groups.map((g) => (
-            <GroupCard key={`${g.anchor_id}:${g.new.join("/")}`} group={g} />
-          ))}
-        </div>
-      )}
-    </section>
-  );
-}
-
-function GroupCard({ group }: { group: Group }) {
-  const decide = useDecideFiling();
-  const ids = group.documents.map((d) => d.id);
-  const [names, setNames] = useState(group.new);
-  const [elsewhere, setElsewhere] = useState(false);
-  useEffect(() => setNames(group.new), [group.new]);
-  const renamed = names.some((n, i) => n.trim() !== group.new[i]);
-
-  const approve = () =>
-    decide.mutate({
-      ids,
-      action: "accept",
-      target: renamed ? { anchor_id: group.anchor_id, new: names.map((n) => n.trim()) } : undefined,
-    });
-
-  return (
-    <Card className="min-w-0 p-3">
-      <div className="flex flex-wrap items-center gap-1 text-sm">
-        <FilingTarget anchorPath={group.anchor_path} names={[]} />
-        {names.map((name, i) => (
-          <span key={i} className="flex min-w-0 items-center gap-1">
-            {(group.anchor_path || i > 0) && <ChevronRight className="size-3.5 shrink-0 text-muted-foreground" />}
-            <Input
-              value={name}
-              onChange={(e) => setNames((all) => all.map((n, j) => (j === i ? e.target.value : n)))}
-              className="h-7 w-auto min-w-0 max-w-56 px-2 py-0 font-medium"
-              size={Math.max(6, Math.min(name.length + 1, 28))}
-              aria-label="New folder name"
-            />
-          </span>
-        ))}
-        {names.length ? <Badge variant="success">new</Badge> : <Badge variant="muted">existing</Badge>}
-        {group.named_by === "ai" && (
-          <Badge variant="outline" title="The AI model chose this folder">
-            <Sparkles /> AI
-          </Badge>
-        )}
-      </div>
-      {group.reasons.length > 0 && (
-        <p className="mt-1 text-xs text-muted-foreground">{group.reasons.slice(0, 2).join("; ")}</p>
-      )}
-      <ul className="mt-2 space-y-1 text-sm">
-        {group.documents.map((d) => (
-          <li key={d.id} className="flex min-w-0 items-baseline gap-2">
-            <Link to={`/documents/${d.id}`} className="min-w-0 truncate hover:underline">
-              {d.title}
-            </Link>
-            <span className="shrink-0 text-xs text-muted-foreground">
-              {[d.correspondent, d.document_date && formatDate(d.document_date)].filter(Boolean).join(" · ")}
-            </span>
-          </li>
-        ))}
-      </ul>
-      <div className="mt-3 flex flex-wrap items-center gap-2">
-        <Button size="sm" disabled={decide.isPending || names.some((n) => !n.trim())} onClick={approve}>
-          <Check /> Approve{ids.length > 1 ? ` (${ids.length})` : ""}
-        </Button>
-        {elsewhere ? (
-          <FolderSelect
-            className="h-8 w-56"
-            value={null}
-            onChange={(id) => id !== null && decide.mutate({ ids, action: "accept", target: { anchor_id: id, new: [] } })}
+    <Card>
+      <CardHeader>
+        <CardTitle>Filing new documents</CardTitle>
+        <CardDescription>
+          DocNest looks at how you filed similar documents and suggests a folder. Nothing moves until you confirm it in
+          the inbox.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="flex max-w-xl flex-col gap-4">
+        <Switch
+          label="Suggest a folder for every new document"
+          checked={data.enabled}
+          onChange={(v) => enable.mutate(v)}
+        />
+        <Switch
+          label="Suggest new folders when none fits"
+          checked={options.new_folders}
+          onChange={(v) => save.mutate({ ...options, new_folders: v })}
+        />
+        <Switch
+          label="Sort recurring documents into a folder per year"
+          checked={options.year_folders}
+          onChange={(v) => save.mutate({ ...options, year_folders: v })}
+        />
+        <div className="flex flex-col gap-1.5">
+          <Label htmlFor="filing-instructions">Your own rules</Label>
+          <Textarea
+            id="filing-instructions"
+            value={text}
+            maxLength={300}
+            placeholder="Stadtwerke nach Wohnung/Nebenkosten"
+            onChange={(e) => setInstructions(e.target.value)}
           />
-        ) : (
-          <Button size="sm" variant="outline" onClick={() => setElsewhere(true)}>
-            <FolderInput /> Elsewhere…
+          <p className="text-xs text-muted-foreground">
+            Name a sender or kind of document and its folder. They come before everything else and need an AI model.
+          </p>
+          <Button
+            className="self-start"
+            size="sm"
+            disabled={!changed || save.isPending}
+            onClick={() => save.mutate({ ...options, instructions: text.trim() }, { onSuccess: () => setInstructions(null) })}
+          >
+            Save rules
+          </Button>
+        </div>
+        {data.enabled && data.waiting > 0 && !data.planning && (
+          <Button className="self-start" size="sm" variant="outline" disabled={planNow.isPending} onClick={() => planNow.mutate()}>
+            Suggest folders for {data.waiting} document{data.waiting === 1 ? "" : "s"} in the inbox
           </Button>
         )}
-        <Button
-          size="sm"
-          variant="ghost"
-          disabled={decide.isPending}
-          title="Leave these documents where they are"
-          onClick={() => decide.mutate({ ids, action: "dismiss" })}
-        >
-          <X /> Dismiss
-        </Button>
-      </div>
+      </CardContent>
     </Card>
   );
 }
 
-/** On a document: its suggested folder, to approve or dismiss. */
-export function FilingSuggestionCard({ doc, onAccepted }: { doc: DocumentDetail; onAccepted?: () => void }) {
+function Switch({ label, checked, onChange }: { label: string; checked: boolean; onChange: (on: boolean) => void }) {
+  return (
+    <label className="flex cursor-pointer items-center gap-2 text-sm">
+      <Checkbox checked={checked} onCheckedChange={(v) => onChange(v === true)} /> {label}
+    </label>
+  );
+}
+
+/** On a document: its suggested folder, to confirm or change. */
+export function FilingSuggestionCard({ doc }: { doc: DocumentDetail }) {
   const decide = useDecideFiling();
+  const [picking, setPicking] = useState(false);
   const s = doc.filing_suggestion;
   if (!s) return null;
+  // A new document leaves the inbox with it; a todo stays one.
+  const status = doc.status === "new" ? "done" : undefined;
   return (
-    <div className="mb-4 rounded-md border bg-accent/50 p-3 text-sm">
-      <div className="flex items-center gap-2 font-medium">
-        <FolderInput className="size-4" /> File it here?
-        {s.named_by === "ai" && (
-          <Badge variant="outline" title="The AI model chose this folder">
-            <Sparkles /> AI
-          </Badge>
-        )}
-      </div>
-      <div className="mt-1">
-        <FilingTarget anchorPath={s.anchor_path} names={s.new} />
-      </div>
-      {s.reason && <p className="mt-1 text-xs text-muted-foreground">{s.reason}</p>}
+    <div className="mb-4 rounded-md border border-tab-border bg-tab p-3 text-sm text-tab-foreground">
+      <FilingTarget anchorPath={s.anchor_path} names={s.new} />
+      {s.reason && <p className="mt-1 text-xs">{s.reason}</p>}
       <div className="mt-2 flex gap-2">
         <Button
           size="sm"
           disabled={decide.isPending}
-          onClick={() => decide.mutate({ ids: [doc.id], action: "accept" }, { onSuccess: () => onAccepted?.() })}
+          onClick={() => decide.mutate({ ids: [doc.id], action: "accept", status, previous: [doc] })}
         >
-          <Check /> Move it there
+          <Check /> Confirm
         </Button>
-        <Button
-          size="sm"
-          variant="outline"
-          disabled={decide.isPending}
-          onClick={() => decide.mutate({ ids: [doc.id], action: "dismiss" })}
-        >
-          No
+        <Button size="sm" variant="outline" className="text-foreground" onClick={() => setPicking(true)}>
+          Another folder…
+        </Button>
+        <Button size="sm" variant="ghost" disabled={decide.isPending} onClick={() => decide.mutate({ ids: [doc.id], action: "dismiss" })}>
+          Dismiss
         </Button>
       </div>
+      <MoveToFolderDialog
+        ids={[doc.id]}
+        open={picking}
+        onOpenChange={setPicking}
+        onPick={(folderId) =>
+          decide.mutate(
+            folderId === null
+              ? { ids: [doc.id], action: "dismiss" }
+              : { ids: [doc.id], action: "accept", status, target: { anchor_id: folderId, new: [] }, previous: [doc] },
+          )
+        }
+      />
     </div>
   );
 }

@@ -379,7 +379,7 @@ def gaps(items: list[Item]) -> list[Finding]:
         findings.append(
             Finding(
                 "gap",
-                "Gaps in a series",
+                "Missing months",
                 f"“{what}” comes {'monthly' if step == 1 else 'quarterly'}, but {names} "
                 f"{'is' if len(missing) == 1 else 'are'} missing.",
                 [i.uuid for i in sorted(members, key=lambda i: i.day or date.min)],

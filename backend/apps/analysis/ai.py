@@ -794,126 +794,159 @@ def name_folders(
     return names
 
 
-# --- Where new documents belong in the whole folder tree -------------------------------------
+# --- Where a new document belongs in the whole folder tree ------------------------------------
 #
-# For the inbox: the model sees the folder tree (with what is in each folder, and the folders
-# other new documents are proposed for) and answers a full path per group. The planner checks
-# every answer against the tree; a path it cannot resolve is not used.
+# For the inbox. One short question per document (or few alike ones), answered from a closed
+# list: the schema only allows the folders shown, so a small model cannot misspell or invent a
+# path. Asked about many documents at once, it mixed them up (measured: test_filing_quality.py).
+# Only when it says that no folder fits is it asked, separately, for the name of a new one.
 
 PLACE_INSTRUCTIONS = """\
-New documents should be filed into this folder tree{below}:
+Folders{below}, with examples of what is in them:
 {folders}
 
-Groups of new documents:
-{groups}
+A new document:
+{document}
 
-For each group give "folder": the full path of the folder it belongs in, segments joined by "/".
-- Prefer an existing or proposed folder, spelled exactly as listed. Put a document as deep as fits.
-{new_rule}
-- No years in folder names: year folders are added automatically.
-- null when no folder fits{null_new}.
+Which folder does it belong in?
+- "about": what the document is, in a few German words
+- "folder": the listed folder for exactly this kind of document. Judge by what the document is
+  about, not only by who sent it: one sender can write about different things.{other}
 """
-PLACE_RULE_NEW = """\
-- When no listed folder fits well, add up to 2 new folders at the end of the best listed path
-  (or at the top level), e.g. "Privat/Versicherungen/Kfz". New names are short {language} plural
-  nouns for what the documents are, e.g. {examples}; no sender name unless needed to tell
-  folders apart."""
-PLACE_RULE_NO_NEW = "- No new folders: only listed ones."
+PLACE_NEW = """
+  "{new}" when no listed folder is meant for this subject: a train ticket does not belong in
+  "Versicherungen" just because nothing else is closer."""
+PLACE_NONE = """
+  "{none}" when no listed folder is meant for this subject."""
+
+NEW_FOLDER_INSTRUCTIONS = """\
+Folders{below}:
+{folders}
+
+No folder fits this new document:
+{document}
+
+Make a new folder for documents of this kind.
+- "parent": the listed folder whose subject includes this one, or "{top}" when it is a subject
+  of its own
+- "name": a short {language} folder name for the subject, that later documents of the same kind
+  fit too, e.g. {examples}. One or two words, no sender name, no year.
+"""
+NEW_FOLDER = "NEW FOLDER"
+NO_FOLDER = "NONE"
+TOP_LEVEL = "TOP LEVEL"
 MAX_PLACE_FOLDERS = 80  # folder lines shown to the model; the planner picks the likeliest ones
+MAX_PLACE_TEXT = 700  # characters of the document's text
+PLACE_ANSWER_TOKENS = 200  # the answer is ~40 tokens
 
 
 @dataclass(frozen=True)
 class TreeFolder:
     path: str  # "Privat/Versicherungen"
     count: int  # documents in it and below
-    senders: list[str]  # its most frequent senders
+    examples: list[str]  # titles of documents in it
     proposed: bool = False  # does not exist yet: other new documents are proposed for it
 
 
-def choose_folders(
+@dataclass(frozen=True)
+class NewDocument:
+    titles: list[str]
+    sender: str | None
+    doc_type: str | None
+    text: str = ""
+
+    def describe(self) -> str:
+        lines = ["title: " + "; ".join(f'"{t}"' for t in self.titles[:4])]
+        if self.sender:
+            lines.append(f"sender: {self.sender}")
+        if self.doc_type:
+            lines.append(f"type: {self.doc_type}")
+        if text := " ".join(self.text.split())[:MAX_PLACE_TEXT]:
+            lines.append(f"text: {text}")
+        return "\n".join(lines)
+
+
+def _folder_lines(folders: list[TreeFolder]) -> str:
+    lines = []
+    for f in folders[:MAX_PLACE_FOLDERS]:
+        examples = ", ".join(f'"{t[:50]}"' for t in f.examples[:2])
+        lines.append(f"- {f.path}" + (f": {examples}" if examples else ""))
+    return "\n".join(lines) or "(none yet)"
+
+
+def _place_question(model: str, prompt: str, properties: dict[str, Any]) -> dict[str, Any]:
+    return _chat(
+        {
+            "model": model,
+            "messages": [
+                {"role": "system", "content": FOLDER_SYSTEM_PROMPT},
+                {"role": "user", "content": prompt},
+            ],
+            "format": {"type": "object", "properties": properties, "required": list(properties)},
+            "think": False,
+            "keep_alive": "10m",
+            "options": {"temperature": 0, **_context(), "num_predict": PLACE_ANSWER_TOKENS},
+        }
+    )
+
+
+def choose_folder(
+    model: str, *, folders: list[TreeFolder], document: NewDocument, below: str = "", allow_new: bool = True
+) -> tuple[str, str]:
+    """(path of the folder `document` belongs in, what it is about).
+
+    The path is one of `folders`, `NEW_FOLDER` or `NO_FOLDER`. `below` is the folder the
+    document must stay inside ("" = anywhere).
+    """
+    other = NEW_FOLDER if allow_new else NO_FOLDER
+    if not folders:
+        return other, ""
+    options = [f.path for f in folders[:MAX_PLACE_FOLDERS]] + [other]
+    data = _place_question(
+        model,
+        PLACE_INSTRUCTIONS.format(
+            below=f' inside "{below}"' if below else "",
+            folders=_folder_lines(folders),
+            document=document.describe(),
+            other=PLACE_NEW.format(new=NEW_FOLDER) if allow_new else PLACE_NONE.format(none=NO_FOLDER),
+        ),
+        {"about": {"type": "string"}, "folder": {"type": "string", "enum": options}},
+    )
+    folder = data.get("folder")
+    return folder if folder in options else NO_FOLDER, clean(data.get("about"), limit=80) or ""
+
+
+def name_new_folder(
     model: str,
     *,
     folders: list[TreeFolder],
-    groups: list[FolderGroup],
+    document: NewDocument,
     below: str = "",
+    inside: str | None = None,
     style: str | None = None,
-    allow_new: bool = True,
-) -> list[str | None]:
-    """Ask `model` for the full folder path each group belongs in, or None.
+) -> str | None:
+    """The path of a new folder for a document none of `folders` fits: "Versicherungen/Haftpflicht".
 
-    `below` is the folder the documents must stay inside ("" = anywhere). The answers are
-    unchecked: the caller resolves them against the tree.
+    `inside`: the listed folder it must be made in, when that is known already.
     """
-    lines = []
-    for f in folders[:MAX_PLACE_FOLDERS]:
-        notes = [f"{f.count} document{'s' if f.count != 1 else ''}"] if f.count else []
-        if f.senders:
-            notes.append(", ".join(f.senders[:3]))
-        if f.proposed:
-            notes.insert(0, "proposed")
-        lines.append(f"- {f.path}" + (f" ({'; '.join(notes)})" if notes else ""))
-    group_lines = []
-    for number, group in enumerate(groups, start=1):
-        about = ", ".join(
-            part
-            for part in (
-                f"{group.count} document{'s' if group.count != 1 else ''}",
-                f"sender {group.sender}" if group.sender else "",
-                f"type {group.doc_type}" if group.doc_type else "",
-            )
-            if part
-        )
-        titles = "; ".join(f'"{t}"' for t in group.titles[:4])
-        group_lines.append(f"{number}. {about}: {titles}")
-    examples = FOLDER_EXAMPLES if not style else f"{FOLDER_EXAMPLES}, but {style}"
-    prompt = PLACE_INSTRUCTIONS.format(
-        below=f' (inside "{below}")' if below else "",
-        folders="\n".join(lines) or "(no folders yet)",
-        groups="\n".join(group_lines),
-        new_rule=PLACE_RULE_NEW.format(language=style or "German", examples=examples)
-        if allow_new
-        else PLACE_RULE_NO_NEW,
-        null_new=" and none should be made" if allow_new else "",
+    parents = [inside] if inside else [TOP_LEVEL, *(f.path for f in folders[:MAX_PLACE_FOLDERS])]
+    data = _place_question(
+        model,
+        NEW_FOLDER_INSTRUCTIONS.format(
+            below=f' inside "{below}"' if below else "",
+            folders=_folder_lines(folders),
+            document=document.describe(),
+            top=TOP_LEVEL,
+            language=f"({style})" if style else "German",
+            examples=FOLDER_EXAMPLES,
+        ),
+        {"parent": {"type": "string", "enum": parents}, "name": {"type": "string"}},
     )
-    payload: dict[str, Any] = {
-        "model": model,
-        "messages": [
-            {"role": "system", "content": FOLDER_SYSTEM_PROMPT},
-            {"role": "user", "content": prompt},
-        ],
-        "format": {
-            "type": "object",
-            "properties": {
-                "groups": {
-                    "type": "array",
-                    "items": {
-                        "type": "object",
-                        "properties": {"group": {"type": "integer"}, "folder": {"type": ["string", "null"]}},
-                        "required": ["group", "folder"],
-                    },
-                }
-            },
-            "required": ["groups"],
-        },
-        "think": False,
-        "keep_alive": "10m",
-        "options": {
-            "temperature": 0,
-            **_context(),
-            "num_predict": MAX_ANSWER_TOKENS,
-        },
-    }
-    data = _chat(payload)
-    paths: list[str | None] = [None] * len(groups)
-    answers = data.get("groups")
-    for item in answers if isinstance(answers, list) else []:
-        if not isinstance(item, dict) or not isinstance(item.get("group"), int):
-            continue
-        index = item["group"] - 1
-        path = clean(item.get("folder"), limit=MAX_FOLDER_NAME * 6)
-        if 0 <= index < len(groups) and path:
-            paths[index] = path
-    return paths
+    name = clean(data.get("name"), limit=MAX_FOLDER_NAME)
+    if not name or data.get("parent") not in parents:
+        return None
+    name = name.replace("/", "-").replace("\\", "-")
+    return name if data["parent"] == TOP_LEVEL else f"{data['parent']}/{name}"
 
 
 # --- The user's filing wishes ---------------------------------------------------------------

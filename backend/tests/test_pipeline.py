@@ -99,7 +99,7 @@ def test_docling_reads_two_column_letter_with_banded_subject(scanner, settings):
     doc = Document.objects.get(uuid=doc_id)
     assert doc.processing_state == "done", doc.processing_error
     extracted = crypto_fields.get_extracted(doc)
-    assert doc.correspondent and doc.correspondent.name == "Nordlicht Versicherung"
+    assert doc.correspondent and doc.correspondent.name == "Nordlicht Versicherung AG"
     assert extracted["subject"] == "Hausratrechnung"
     assert doc.document_date == date(2025, 11, 1)
     assert extracted["amounts"] == ["120.00"]

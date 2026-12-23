@@ -238,7 +238,7 @@ function DocumentCard({ doc, selected, onSelect, dragIds, showFolder, selecting 
           {doc.title}
         </Link>
         <span className="truncate text-xs text-muted-foreground">
-          {[doc.correspondent?.name, doc.document_date && formatDate(doc.document_date)].filter(Boolean).join(" · ")}
+          {[doc.correspondent?.name, doc.document_date && formatDate(doc.document_date)].filter(Boolean).join(", ")}
         </span>
         {showFolder && doc.folder && (
           <span className="truncate text-xs text-muted-foreground" title={doc.folder.path}>

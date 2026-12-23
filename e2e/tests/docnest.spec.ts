@@ -99,8 +99,8 @@ test("a scanner uploads a scanned letter that gets OCR'd and is searchable", asy
     )
     .toBe("processed");
 
-  // it shows up in the todo list
-  await page.getByRole("link", { name: "Todos" }).click();
+  // it shows up among the todos in the inbox
+  await page.getByRole("link", { name: "Inbox" }).click();
   await expect(page.getByRole("link", { name: /Fahrzeugversicherung|Allsafe/ }).first()).toBeVisible();
 
   // full-text search finds a word that only exists in the scanned image
@@ -118,7 +118,7 @@ test("a scanner uploads a scanned letter that gets OCR'd and is searchable", asy
   await title.press("Enter");
   await page.getByRole("button", { name: "done" }).click();
   await expect(page.getByRole("heading", { name: "Detected" })).toBeVisible();
-  await expect(page.getByText("Done", { exact: true }).first()).toBeVisible();
+  await expect(page.getByRole("button", { name: "done", pressed: true })).toBeVisible();
   await page.reload();
   await expect(page.getByLabel("Title")).toHaveValue("Car insurance 2026");
 
@@ -141,7 +141,7 @@ test("tags were assigned automatically and can be managed", async ({ page }) => 
   await login(page);
   await page.getByLabel("6-digit code from your authenticator app").fill(await freshTotp(totpSecret));
   await page.getByRole("button", { name: "Verify" }).click();
-  await page.getByRole("link", { name: "Tags & more" }).click();
+  await page.getByRole("link", { name: "Tags and senders" }).click();
   await expect(page.getByText("Suggested by DocNest")).toBeVisible();
   await expect(page.getByText("Insurance", { exact: true })).toBeVisible();
   await page.getByRole("tab", { name: "Senders" }).click();
@@ -186,7 +186,7 @@ test("a passkey can be added and used to sign in", async ({ page }) => {
   await expect(page).toHaveURL(/\/inbox/, { timeout: 20_000 });
 });
 
-test("recurring payslips are grouped into a series", async ({ page, request }) => {
+test("a document shows the similar ones", async ({ page, request }) => {
   for (const month of ["01", "02", "03"]) {
     const r = await request.post("/api/upload/v1/documents", {
       headers: { Authorization: `Bearer ${scannerToken}` },
@@ -215,13 +215,14 @@ test("recurring payslips are grouped into a series", async ({ page, request }) =
   await page.getByRole("button", { name: "Use authenticator app" }).click();
   await page.getByLabel("6-digit code from your authenticator app").fill(await freshTotp(totpSecret));
   await page.getByRole("button", { name: "Verify" }).click();
-  await page.getByRole("link", { name: "Series" }).click();
-  await page.getByText(/Muster Software GmbH/).first().click();
-  await expect(page.getByText("January 2026")).toBeVisible();
-  await expect(page.getByText("February 2026")).toBeVisible();
-  await expect(page.getByText("March 2026")).toBeVisible();
-  await page.getByRole("button", { name: "Confirm series" }).click();
-  await expect(page.getByRole("button", { name: "Confirm series" })).toHaveCount(0);
+  await expect(page).toHaveURL(/\/inbox/);
+  await page.goto("/documents?q=Gehaltsabrechnung");
+  await page.locator("main a[href^='/documents/']").nth(1).click();
+  const similar = page.getByRole("region", { name: "Similar documents" });
+  await expect(similar.getByRole("link")).toHaveCount(2);
+  const other = await similar.getByRole("link").first().getAttribute("href");
+  await similar.getByRole("link").first().click();
+  await expect(page).toHaveURL(new RegExp(`${other}$`));
 });
 
 test("PDFs can be uploaded from the web UI by drag & drop and file picker", async ({ page }) => {
@@ -266,7 +267,7 @@ test("the inbox can be reviewed one document at a time using the OCR text", asyn
   await page.getByRole("button", { name: "Verify" }).click();
   await expect(page).toHaveURL(/\/inbox/);
 
-  await page.getByRole("button", { name: /Review inbox/ }).click();
+  await page.getByRole("button", { name: "Review one by one" }).click();
   await expect(page.getByText(/Reviewing 1 of \d+/)).toBeVisible();
   const total = Number((await page.getByText(/Reviewing 1 of \d+/).textContent())?.match(/of (\d+)/)?.[1]);
   await page.getByRole("button", { name: "Text", exact: true }).click();
@@ -341,7 +342,7 @@ test("documents are filed into folders by drag & drop and the move dialog", asyn
   await page.getByRole("button", { name: "Use authenticator app" }).click();
   await page.getByLabel("6-digit code from your authenticator app").fill(await freshTotp(totpSecret));
   await page.getByRole("button", { name: "Verify" }).click();
-  await page.getByRole("link", { name: "Filing" }).click();
+  await page.getByRole("link", { name: "Folders" }).click();
   const tree = page.locator("main aside");
 
   // scanner uploads with bucket "private" landed in the "Private" folder; web uploads are unfiled
@@ -475,12 +476,13 @@ test("scans are enhanced, the original stays available, and paper is put away", 
   await page.getByLabel("Name").fill("Binder E2E");
   await page.screenshot({ path: "test-results/put-away-piles.png" });
   await page.getByRole("button", { name: /^Put away \d+/ }).click();
-  await expect(page.getByText(/1 paper original waiting to be put away/)).toBeVisible();
+  await expect(page.getByText("Binder E2E").first()).toBeVisible();
+  await expect(page.getByText(/waiting to be put away/)).toBeVisible();
 
   // then the rest into the same binder
   await page.getByRole("button", { name: "Put away…" }).click();
   await expect(pile("Private")).toHaveCount(0);
-  await page.getByRole("button", { name: /^Put away 1$/ }).click();
+  await page.getByRole("button", { name: /^Put away \d+$/ }).click();
   await expect(page.getByText("Every paper original has a location.")).toBeVisible();
   await expect(page.getByText("Binder E2E").first()).toBeVisible();
 
@@ -532,7 +534,8 @@ test("reviews and manual page changes retain originals and can be undone", async
   for (const d of sources) {
     await page.locator("tr").filter({ has: page.locator(`a[href='/documents/${d.id}']`) }).getByRole("checkbox").check();
   }
-  await page.getByRole("button", { name: "Pages", exact: true }).click();
+  await page.getByRole("button", { name: "More", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Merge or move pages…" }).click();
   await dialog.getByRole("button", { name: "Merge all into one" }).click();
   await dialog.getByLabel("Title of document 1").fill("Page workflow verification");
   const composed = page.waitForResponse((r) => r.url().endsWith("/api/v1/alterations/compose") && r.request().method() === "POST");
@@ -673,9 +676,6 @@ test("screenshots of the main pages", async ({ page }) => {
   await shot("documents");
   await page.goto("/documents?q=Gehaltsabrechnung");
   await shot("search");
-  await page.goto("/series");
-  await page.getByText(/Muster Software GmbH/).first().click();
-  await shot("series");
   await page.goto("/filing");
   await shot("filing");
   await page.goto("/organize");

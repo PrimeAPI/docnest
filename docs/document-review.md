@@ -6,7 +6,7 @@ DocNest can look through a folder, a selection or your archive and leave suggest
 
 From a document list or a folder, open **Assistant → Look through**. From the **Assistant** page, choose **Look through everything**.
 
-- **Quick, pages only** prepares page thumbnails and fingerprints, automatically hides obvious blank pages in Enhanced, and checks for duplicate documents or pages, complementary page numbers across scans, scans containing several letters, missing pages and series gaps. It needs no model.
+- **Quick, pages only** prepares page thumbnails and fingerprints, automatically hides obvious blank pages in Enhanced, and checks for duplicate documents or pages, complementary page numbers across scans, scans containing several letters, missing pages and missing months of recurring documents. It needs no model.
 - **Thorough, with the AI model** adds document reading, naming suggestions, criticism and a final report. Choose any installed model that fits your server, including your existing small model or an 8B model. Enable thinking only when the installed model supports it. More context consumes more memory.
 - Start now or choose a time. By default, run until finished, even if a larger folder takes longer than one night. You may opt into a report deadline, for example 07:00, for a partial report by that time. A run can finish earlier if its work is complete or it stops finding useful steps. It does not deliberately repeat reasoning to fill twelve hours.
 

@@ -168,7 +168,7 @@ function ExportDialog({ open, onClose }: { open: boolean; onClose: () => void })
     body = (
       <form onSubmit={submit} className="flex flex-col gap-4">
         <ul className="list-disc space-y-1 pl-5 text-sm text-muted-foreground">
-          <li>Database: documents' metadata, OCR text, folders, tags, series, all settings</li>
+          <li>Database: documents' metadata, OCR text, folders, tags, all settings</li>
           <li>Master key and the Proton Drive sign-in</li>
           <li>Files that are not in Proton Drive yet (new uploads, scans in progress)</li>
           <li>

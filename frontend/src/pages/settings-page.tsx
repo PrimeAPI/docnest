@@ -7,6 +7,7 @@ import {
   ChevronDown,
   Copy,
   DatabaseBackup,
+  FolderInput,
   HardDrive,
   KeyRound,
   Mail,
@@ -37,24 +38,26 @@ import { Input, Label, Select } from "@/components/ui/input";
 import { EmptyState, ErrorNote, PageHeader, Spinner } from "@/components/ui/misc";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { KeyEnroll, RecoveryCodes, TotpEnroll } from "@/features/auth/enroll";
+import { FilingSettingsCard } from "@/features/folders/inbox-filing";
 import { MailInboxCard } from "@/features/mail/mail-inbox";
 import { Phones } from "@/features/mobile/phones";
 import { AiModelCard, ReprocessAllCard } from "@/features/processing/ai-model";
 import { EnhancementCard } from "@/features/processing/enhancement";
 import { StatsPanel } from "@/features/stats/stats-panel";
 import { TransferCard } from "@/features/transfer/transfer-card";
-import { Link } from "react-router";
+import { Link, useSearchParams } from "react-router";
 import { describeAction, describeAgent, describeMethod } from "@/lib/agent";
 import { cn, formatBytes, formatDateTime } from "@/lib/utils";
 
 export function SettingsPage() {
+  const [params, setParams] = useSearchParams();
   return (
     <>
       <PageHeader title="Settings" />
-      <Tabs defaultValue="stats">
+      <Tabs value={params.get("tab") ?? "filing"} onValueChange={(tab) => setParams({ tab }, { replace: true })}>
         <TabsList className="flex-wrap">
-          <TabsTrigger value="stats">
-            <BarChart3 /> Statistics
+          <TabsTrigger value="filing">
+            <FolderInput /> Filing
           </TabsTrigger>
           <TabsTrigger value="processing">
             <Cog /> Processing
@@ -74,7 +77,13 @@ export function SettingsPage() {
           <TabsTrigger value="email">
             <Mail /> Email
           </TabsTrigger>
+          <TabsTrigger value="stats">
+            <BarChart3 /> Statistics
+          </TabsTrigger>
         </TabsList>
+        <TabsContent value="filing">
+          <FilingSettingsCard />
+        </TabsContent>
         <TabsContent value="stats">
           <StatsPanel />
         </TabsContent>

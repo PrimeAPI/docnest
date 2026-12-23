@@ -12,9 +12,7 @@ import { InboxPage } from "@/pages/inbox-page";
 import { OrganizePage } from "@/pages/organize-page";
 import { PaperPage } from "@/pages/paper-page";
 import { ReviewPage } from "@/pages/review-page";
-import { SeriesDetailPage, SeriesPage } from "@/pages/series-page";
 import { SettingsPage } from "@/pages/settings-page";
-import { TodosPage } from "@/pages/todos-page";
 import { TrashPage } from "@/pages/trash-page";
 import { SharedDocumentPage } from "@/pages/shared-document-page";
 
@@ -37,9 +35,8 @@ export const router = createBrowserRouter([
       { path: "documents/:id", element: <DocumentPage /> },
       { path: "filing", element: <FilingPage /> },
       { path: "filing/:folderId", element: <FilingPage /> },
-      { path: "todos", element: <TodosPage /> },
-      { path: "series", element: <SeriesPage /> },
-      { path: "series/:id", element: <SeriesDetailPage /> },
+      { path: "todos", element: <Navigate to="/inbox" replace /> },
+      { path: "series/*", element: <Navigate to="/documents" replace /> },
       { path: "organize", element: <OrganizePage /> },
       { path: "paper", element: <PaperPage /> },
       { path: "assistant", element: <AssistantPage /> },

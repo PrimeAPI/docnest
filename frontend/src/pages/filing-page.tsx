@@ -195,8 +195,8 @@ export function FilingPage() {
   return (
     <>
       <PageHeader
-        title="Filing"
-        description="Your folders. Drag documents onto a folder to file them — or select several and use “Move to…”."
+        title="Folders"
+        description="Drag documents onto a folder to file them — or select several and use “Move to…”."
         actions={
           <Button variant="outline" onClick={() => setDialog({ mode: "create", parent: null })}>
             <FolderPlus /> New folder

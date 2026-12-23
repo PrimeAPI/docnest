@@ -47,7 +47,7 @@ function useAction<T>(fn: (arg: T) => Promise<unknown>, success?: string) {
 export function OrganizePage() {
   return (
     <>
-      <PageHeader title="Tags & more" description="Keep your structure tidy: tags, senders, types and rules. Folders live under Filing." />
+      <PageHeader title="Tags and senders" description="Rename, merge or delete them, and set rules for documents that contain a phrase." />
       <Tabs defaultValue="tags">
         <TabsList className="flex-wrap">
           <TabsTrigger value="tags">Tags</TabsTrigger>
@@ -292,6 +292,7 @@ function SendersTab() {
   return (
     <div className="flex flex-col gap-4">
       <Input value={filter} onChange={(e) => setFilter(e.target.value)} placeholder="Filter senders…" className="max-w-md" />
+      <DuplicateSenders />
       {!list.length ? (
         <EmptyState title="No senders yet">Senders are detected automatically from letterheads.</EmptyState>
       ) : (
@@ -303,7 +304,7 @@ function SendersTab() {
                 {c.aliases.length > 0 && `also: ${c.aliases.join(", ")}`}
               </span>
               <Link to={`/documents?correspondent=${c.id}`} className="text-xs text-muted-foreground hover:underline">
-                {c.document_count} docs
+                {c.document_count} document{c.document_count === 1 ? "" : "s"}
               </Link>
               <Button size="icon-sm" variant="ghost" title="Edit" onClick={() => setEditing(c)}>
                 <Pencil />
@@ -328,6 +329,55 @@ function SendersTab() {
         <SenderMergeDialog sender={merging} senders={correspondents.data ?? []} onClose={() => setMerging(null)} />
       )}
     </div>
+  );
+}
+
+/** Senders known twice, by a short and a full name: joined with one click. */
+function DuplicateSenders() {
+  const doubles = useQuery({
+    queryKey: [...keys.correspondents, "duplicates"],
+    queryFn: () => call(() => client.GET("/api/v1/correspondents/duplicates")),
+  });
+  const join = useAction(async (pairs: Schemas["DuplicateSenderOut"][]) => {
+    for (const d of pairs)
+      await call(() =>
+        client.POST("/api/v1/correspondents/{corr_id}/merge", {
+          params: { path: { corr_id: d.id } },
+          body: { target_id: d.target_id },
+        }),
+      );
+  }, "Senders joined");
+  const list = doubles.data ?? [];
+  if (!list.length) return null;
+  return (
+    <section className="rounded-md border bg-accent/50 p-4" aria-labelledby="same-sender">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 id="same-sender" className="font-semibold">
+          Probably the same sender
+        </h2>
+        {list.length > 1 && (
+          <Button size="sm" disabled={join.isPending} onClick={() => join.mutate(list)}>
+            Join all {list.length}
+          </Button>
+        )}
+      </div>
+      <p className="text-sm text-muted-foreground">
+        All documents move to the full name. New letters with the short one go there too.
+      </p>
+      <ul className="mt-2 divide-y">
+        {list.map((d) => (
+          <li key={d.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 py-2 text-sm">
+            <span className="min-w-0 flex-1">
+              <strong className="font-medium">{d.name}</strong> ({d.document_count}) is{" "}
+              <strong className="font-medium">{d.target}</strong>
+            </span>
+            <Button size="sm" variant="outline" disabled={join.isPending} onClick={() => join.mutate([d])}>
+              Join
+            </Button>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
 
@@ -411,7 +461,7 @@ function SenderMergeDialog({
       <DialogContent>
         <DialogHeader>
           <DialogTitle>Merge “{sender.name}”</DialogTitle>
-          <DialogDescription>All documents and series move to the target sender.</DialogDescription>
+          <DialogDescription>All documents move to the target sender.</DialogDescription>
         </DialogHeader>
         <Select value={target} onChange={(e) => setTarget(Number(e.target.value))}>
           <option value="">Choose target…</option>

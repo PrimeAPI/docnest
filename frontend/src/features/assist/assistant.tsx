@@ -283,7 +283,7 @@ function DocumentPicker({
             items={items.map((d) => ({
               id: d.id,
               title: d.title,
-              detail: [d.correspondent?.name, d.document_date && formatDate(d.document_date)].filter(Boolean).join(" · "),
+              detail: [d.correspondent?.name, d.document_date && formatDate(d.document_date)].filter(Boolean).join(", "),
               lead: (
                 <Checkbox
                   checked={!excluded.has(d.id)}

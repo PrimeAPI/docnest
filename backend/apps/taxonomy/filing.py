@@ -148,6 +148,18 @@ class Doc:
     year: int | None
 
 
+@dataclass(frozen=True)
+class Filed:
+    """A document that lies in a folder (or, for an open suggestion, is about to)."""
+
+    folder_id: int
+    title: str
+    words: set[str]
+    corr_id: int | None
+    type_id: int | None
+    series_id: int | None
+
+
 @dataclass
 class Profile:
     """What a folder holds: the documents in it and in its subfolders."""
@@ -159,6 +171,7 @@ class Profile:
     corrs: Counter[int] = field(default_factory=Counter)
     types: Counter[int] = field(default_factory=Counter)
     words: Counter[str] = field(default_factory=Counter)
+    examples: list[str] = field(default_factory=list)  # titles of documents directly in it
 
     def typical_words(self) -> set[str]:
         if not self.total:
@@ -247,15 +260,32 @@ class Tree:
             Document.objects.filter(deleted_at__isnull=True, folder__isnull=False)
             .exclude(pk__in=exclude)
             .select_related("document_type")
-            .only("pk", "uuid", "folder", "series", "correspondent", "document_type__slug", "title_enc")
+            .only(
+                "pk",
+                "uuid",
+                "folder",
+                "series",
+                "correspondent",
+                "document_type__slug",
+                "title_enc",
+                "status",
+                "field_sources",
+            )
+            .order_by("-uploaded_at")
         )
         self.proposed: set[int] = set()  # folders other suggestions will create (negative ids)
+        self.filed: list[Filed] = []  # documents whose folder says how the user files their kind
         for d in docs:
-            words = {w for w, _ in significant_words(crypto_fields.get_title(d))}
+            title = crypto_fields.get_title(d)
+            words = {w for w, _ in significant_words(title)}
             type_id = (
                 d.document_type_id if d.document_type and d.document_type.slug not in SKIP_TYPES else None
             )
             self._describe(d.folder_id, d.series_id, d.correspondent_id, type_id, words)
+            self._example(d.folder_id, title)
+            # A new document still lying where the scanner put it was not filed by anyone.
+            if d.folder_id and (d.source_of("folder") == Source.USER or d.status != Document.Status.NEW):
+                self.filed.append(Filed(d.folder_id, title, words, d.correspondent_id, type_id, d.series_id))
 
     def _describe(
         self, pk: int | None, series: int | None, corr: int | None, type_id: int | None, words: set[str]
@@ -275,7 +305,17 @@ class Tree:
 
     def describe(self, pk: int, doc: Doc) -> None:
         """Count `doc` as lying in folder `pk` (one another suggestion sends it to)."""
-        self._describe(pk, doc.series_id, doc.corr_id, doc.type_id, set(doc.words))
+        words = set(doc.words)
+        self._describe(pk, doc.series_id, doc.corr_id, doc.type_id, words)
+        self._example(pk, doc.title)
+        self.filed.append(Filed(pk, doc.title, words, doc.corr_id, doc.type_id, doc.series_id))
+
+    def _example(self, pk: int | None, title: str) -> None:
+        # What lies in a year folder shows what the folder above it is for.
+        while pk is not None and pk in self.folders and YEAR.match(self.folders[pk].name):
+            pk = self.folders[pk].parent_id
+        if pk in self.profiles and title and len(self.profiles[pk].examples) < 2:
+            self.profiles[pk].examples.append(title)
 
     def propose(self, parent: int | None, name: str) -> int:
         """A folder another suggestion will create; from now on it is matched like an existing one."""

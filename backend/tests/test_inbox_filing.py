@@ -9,7 +9,7 @@ from apps.processing.models import Job
 from apps.processing.preferences import set_ai_model
 from apps.taxonomy import inbox_filing
 from apps.taxonomy.filing import Tree
-from apps.taxonomy.models import FilingSuggestion, Folder
+from apps.taxonomy.models import FilingSuggestion, Folder, Series
 from tests.test_filing import folder, make_doc
 
 pytestmark = pytest.mark.django_db
@@ -31,17 +31,23 @@ def model(settings, monkeypatch):
     answers: dict[str, str | None] = {}
     seen: list[list[ai.TreeFolder]] = []
 
-    def choose(model_name, *, folders, groups, below="", style=None, allow_new=True):
+    def choose(model_name, *, folders, document, below="", allow_new=True):
         seen.append(folders)
-        return [answers.get(g.titles[0]) for g in groups]
+        path = answers.get(document.titles[0])
+        listed = path in [f.path for f in folders]
+        return (path if listed else ai.NEW_FOLDER if path else ai.NO_FOLDER), "worum es geht"
 
-    monkeypatch.setattr(ai, "choose_folders", choose)
+    def name(model_name, *, folders, document, below="", inside=None, style=None):
+        return answers.get(document.titles[0])
+
+    monkeypatch.setattr(ai, "choose_folder", choose)
+    monkeypatch.setattr(ai, "name_new_folder", name)
     return answers, seen
 
 
 def plan() -> None:
     """Run the plan job as the worker would once the batch is processed."""
-    inbox_filing.run({"since": (timezone.now() - inbox_filing.MAX_WAIT).isoformat()})
+    inbox_filing.run({"since": (timezone.now() - inbox_filing.MODEL_WAIT).isoformat()})
 
 
 def suggestion(doc: Document) -> FilingSuggestion:
@@ -139,7 +145,8 @@ def test_the_model_sees_proposed_folders_and_its_choice_survives_approving_anoth
     answers["Schadenmeldung Auffahrunfall"] = "Privat/Versicherungen/Kfz"
     plan()
     listed = {f.path: f for f in seen[-1]}
-    assert listed["Privat/Versicherungen/Kfz"].proposed and listed["Privat/Versicherungen/Kfz"].count == 1
+    assert listed["Privat/Versicherungen/Kfz"].proposed
+    assert listed["Privat/Versicherungen/Kfz"].examples == ["Versicherungsschein Kfz"]
     assert (suggestion(b).anchor_id, suggestion(b).new) == (insurance.pk, ["Kfz"])
 
     inbox_filing.accept([str(a.uuid)])
@@ -303,3 +310,139 @@ def test_a_finished_document_asks_for_a_plan_and_a_reprocessed_one_is_planned_an
     old = make_doc("Kontoauszug Februar 2026", None, sender="Sparkasse", type_slug="statement")
     Document.objects.filter(pk=old.pk).update(uploaded_at=timezone.now() - timedelta(days=1))
     assert inbox_filing._awaiting()[0].pk == old.pk  # oldest first
+
+
+def test_each_document_follows_its_own_kind_not_only_its_sender(model):
+    insurance = insurance_tree()
+    car, home = folder("Kfz", insurance), folder("Hausrat", insurance)
+    filed("Beitragsrechnung Kfz-Versicherung 2025", car, sender="HUK", type_slug="invoice")
+    filed("Beitragsrechnung Hausratversicherung 2025", home, sender="HUK", type_slug="invoice")
+    a = make_doc("Beitragsrechnung Kfz-Versicherung 2026", None, sender="HUK", type_slug="invoice")
+    b = make_doc("Beitragsrechnung Hausratversicherung 2026", None, sender="HUK", type_slug="invoice")
+
+    plan()
+
+    # One sender and type, two folders; and nothing to ask the model about.
+    assert (suggestion(a).anchor_id, suggestion(b).anchor_id) == (car.pk, home.pk)
+    assert model[1] == []
+    assert inbox_filing.reason(suggestion(a), a) == "like “Beitragsrechnung Kfz-Versicherung 2025”"
+
+
+def test_where_the_user_filed_the_last_one_counts_for_the_next():
+    first, better = folder("Sonstiges"), folder("Hund")
+    a = make_doc("Hundesteuerbescheid 2025", first, sender="Stadt", type_slug="notice")
+    inbox_filing.accept([str(a.uuid)], (better.pk, []), status="done")
+    a.refresh_from_db()
+    assert (a.folder_id, a.status) == (better.pk, "done")  # also without a suggestion
+
+    filed("Grundsteuerbescheid 2025", first, sender="Stadt", type_slug="notice")
+    b = make_doc("Hundesteuerbescheid 2026", None, sender="Stadt", type_slug="notice")
+    plan()
+    assert suggestion(b).anchor_id == better.pk
+
+
+def test_an_unreachable_model_is_waited_for(model, monkeypatch):
+    doc = make_doc("Schadenmeldung", None, sender="Gutachter")
+    folder("Auto")
+
+    def away(*args, **kwargs):
+        raise ai.ModelUnavailable("down")
+
+    monkeypatch.setattr(ai, "choose_folder", away)
+    inbox_filing.run({"since": timezone.now().isoformat()})
+    assert not FilingSuggestion.objects.filter(document=doc).exists()
+    assert Job.objects.get(kind=Job.Kind.PLAN_FILING, state=Job.State.QUEUED).run_after > timezone.now()
+
+    Job.objects.all().delete()
+    plan()  # long enough: the rules decide
+    assert FilingSuggestion.objects.filter(document=doc).exists()
+
+
+def test_confirming_files_and_empties_the_inbox_in_one_step(api):
+    insurance = insurance_tree()
+    filed("Beitragsrechnung Hausrat 2025", insurance, sender="VRK", type_slug="invoice")
+    doc = make_doc("Beitragsrechnung Hausrat 2026", None, sender="VRK", type_slug="invoice")
+    plan()
+    [group] = api.get("/api/v1/filing/inbox").json()["groups"]
+    assert group["documents"][0]["reason"] == "like “Beitragsrechnung Hausrat 2025”"
+
+    body = {"ids": [str(doc.uuid)], "action": "accept", "status": "todo"}
+    r = api.post("/api/v1/filing/inbox/decide", body, content_type=J)
+    assert r.json()["moved"] == 1
+    doc.refresh_from_db()
+    assert (doc.folder_id, doc.status) == (insurance.pk, "todo")
+
+
+def test_a_folder_that_only_holds_folders_gets_one_more(model, monkeypatch):
+    insurance = folder("Versicherungen")
+    filed("Versicherungsschein Kfz", folder("Kfz", insurance), sender="HUK", type_slug="contract")
+    doc = make_doc("Haftpflichtpolice", None, sender="Andere AG", type_slug="contract")
+    model[0]["Haftpflichtpolice"] = "Versicherungen"
+    monkeypatch.setattr(ai, "name_new_folder", lambda *a, inside, **k: f"{inside}/Haftpflicht")
+    plan()
+    assert (suggestion(doc).anchor_id, suggestion(doc).new) == (insurance.pk, ["Haftpflicht"])
+
+
+def test_the_model_answers_from_the_listed_folders_only(monkeypatch, settings):
+    settings.OLLAMA_URL = "http://ollama:11434"
+    asked = []
+
+    def chat(payload, **kwargs):
+        asked.append(payload)
+        return {"about": "Rechnung", "folder": "Erfunden"}
+
+    monkeypatch.setattr(ai, "_chat", chat)
+    folders = [ai.TreeFolder("Auto", 3, ["Rechnung Inspektion"]), ai.TreeFolder("Haus", 0, [])]
+    letter = ai.NewDocument(["Rechnung Bremsen"], "Werkstatt", None, "Bremsbeläge ersetzt")
+    assert ai.choose_folder("m", folders=folders, document=letter) == (ai.NO_FOLDER, "Rechnung")
+    options = asked[0]["format"]["properties"]["folder"]["enum"]
+    assert options == ["Auto", "Haus", ai.NEW_FOLDER]
+    prompt = asked[0]["messages"][1]["content"]
+    assert '- Auto: "Rechnung Inspektion"' in prompt and "Bremsbeläge" in prompt
+    # With no folders at all there is nothing to ask.
+    assert ai.choose_folder("m", folders=[], document=letter)[0] == ai.NEW_FOLDER and len(asked) == 1
+
+
+def test_filing_preferences_are_saved_from_the_settings(api):
+    wanted = {"instructions": "Stadtwerke nach Wohnung", "year_folders": False, "new_folders": True}
+    assert api.put("/api/v1/filing/preferences", wanted, content_type=J).json() == wanted
+    assert api.get("/api/v1/filing/preferences").json() == wanted
+
+
+def test_undo_offers_the_suggestion_again(api):
+    doc = make_doc("Kaufvertrag Fahrrad", None)
+    FilingSuggestion.objects.create(document=doc, state="pending", anchor=None, new=["Fahrrad"])
+
+    def decide(**body):
+        body = {"ids": [str(doc.uuid)], **body}
+        assert api.post("/api/v1/filing/inbox/decide", body, content_type=J).status_code == 200
+
+    decide(action="accept", status="done")
+    for undo in ({"action": "move", "folder_id": None}, {"action": "status_new"}):
+        api.post("/api/v1/documents/bulk", {"ids": [str(doc.uuid)], **undo}, content_type=J)
+    decide(action="reopen")
+    doc.refresh_from_db()
+    assert (doc.folder, doc.status) == (None, "new")
+    [group] = api.get("/api/v1/filing/inbox").json()["groups"]
+    assert (group["anchor_path"], group["new"]) == ("Fahrrad", [])  # it exists by now
+
+
+def test_letters_that_only_look_alike_go_to_their_own_folders():
+    """One insurer's car and household invoices share their wording, so they end up in one series."""
+    series = Series.objects.create(name="Nordlicht")
+    insurance = folder("Versicherungen")
+    for kind in ("Kfz-Versicherung", "Hausratversicherung"):
+        place = folder(kind.split("-")[0].removesuffix("versicherung"), insurance)
+        for title, where in (
+            (f"Beitragsrechnung {kind} 2025", place),
+            (f"Beitragsrechnung {kind} 2026", None),
+        ):
+            doc = make_doc(title, where, sender="Nordlicht Versicherung AG", type_slug="invoice")
+            doc.series = series
+            if where:
+                doc.set_source("folder", Source.USER)
+                doc.status = "done"
+            doc.save()
+    new = list(Document.objects.filter(folder__isnull=True).order_by("pk"))
+    planned = inbox_filing.plan(new)
+    assert [Folder.objects.get(pk=planned[d.pk].anchor_id).name for d in new] == ["Kfz", "Hausrat"]

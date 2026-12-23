@@ -2,11 +2,9 @@ import { useQueryClient } from "@tanstack/react-query";
 import {
   AlertTriangle,
   Archive,
-  CheckSquare,
   FileText,
   FolderTree,
   Inbox,
-  Layers,
   LogOut,
   Menu,
   Monitor,
@@ -40,17 +38,22 @@ import { useUnreadReviews } from "@/pages/assistant-page";
 import { getTheme, setTheme, type Theme } from "@/lib/theme";
 import { cn } from "@/lib/utils";
 
+// What is used every day, what is looked up now and then, and the rest at the bottom.
 const NAV = [
-  { to: "/inbox", label: "Inbox", icon: Inbox, count: "inbox" },
-  { to: "/documents", label: "Documents", icon: FileText },
-  { to: "/filing", label: "Filing", icon: FolderTree },
-  { to: "/todos", label: "Todos", icon: CheckSquare, count: "todo" },
-  { to: "/series", label: "Series", icon: Layers },
-  { to: "/paper", label: "Paper", icon: Archive, count: "paper" },
-  { to: "/organize", label: "Tags & more", icon: Tags, count: "suggested" },
-  { to: "/assistant", label: "Assistant", icon: Telescope, count: "reports" },
-  { to: "/trash", label: "Trash", icon: Trash2 },
-  { to: "/settings", label: "Settings", icon: Settings },
+  [
+    { to: "/inbox", label: "Inbox", icon: Inbox, count: "inbox" },
+    { to: "/documents", label: "Documents", icon: FileText },
+    { to: "/filing", label: "Folders", icon: FolderTree },
+  ],
+  [
+    { to: "/paper", label: "Paper originals", icon: Archive, count: "paper" },
+    { to: "/organize", label: "Tags and senders", icon: Tags, count: "suggested" },
+    { to: "/assistant", label: "Assistant", icon: Telescope, count: "reports" },
+  ],
+  [
+    { to: "/trash", label: "Trash", icon: Trash2 },
+    { to: "/settings", label: "Settings", icon: Settings },
+  ],
 ] as const;
 
 export function AppLayout() {
@@ -91,8 +94,7 @@ function Sidebar() {
   const unreadReports = useUnreadReviews();
   const o = overview.data;
   const counts: Record<string, number | undefined> = {
-    inbox: o ? o.new + o.failed : undefined,
-    todo: o?.todo,
+    inbox: o?.new,
     suggested: o?.suggested_tags,
     paper: o?.paper_pending,
     reports: unreadReports,
@@ -103,34 +105,41 @@ function Sidebar() {
         <img src="/favicon.svg" alt="" className="size-7" />
         <span className="text-lg font-semibold tracking-tight">DocNest</span>
       </div>
-      <nav className="flex flex-1 flex-col gap-0.5 px-3 py-2">
-        {NAV.map((item) => {
-          const count = "count" in item ? counts[item.count] : undefined;
-          return (
-            <NavLink
-              key={item.to}
-              to={item.to}
-              className={({ isActive }) =>
-                cn(
-                  "flex items-center gap-3 rounded-md px-3 py-2 text-sm font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground",
-                  isActive && "bg-accent text-accent-foreground hover:bg-accent hover:text-accent-foreground",
-                )
-              }
-            >
-              <item.icon className="size-4" />
-              <span className="flex-1">{item.label}</span>
-              {!!count && (
-                <span className="rounded-full bg-primary px-1.5 py-0.5 text-[10px] font-semibold leading-none text-primary-foreground">
-                  {count}
-                </span>
-              )}
-            </NavLink>
-          );
-        })}
+      <nav className="flex flex-1 flex-col gap-5 overflow-y-auto px-3 py-2">
+        {NAV.map((group, i) => (
+          <div key={group[0].to} className={cn("flex flex-col gap-0.5", i === NAV.length - 1 && "mt-auto")}>
+            {group.map((item) => {
+              const count = "count" in item ? counts[item.count] : undefined;
+              return (
+                <NavLink
+                  key={item.to}
+                  to={item.to}
+                  className={({ isActive }) =>
+                    cn(
+                      "flex items-center gap-3 rounded-md px-3 py-2 text-sm font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground",
+                      isActive && "bg-accent text-accent-foreground hover:bg-accent hover:text-accent-foreground",
+                    )
+                  }
+                >
+                  <item.icon className="size-4" />
+                  <span className="flex-1">{item.label}</span>
+                  {!!count && (
+                    <span
+                      className={cn(
+                        "text-xs tabular-nums",
+                        // Only the inbox asks for attention; the other counts just inform.
+                        item.to === "/inbox" && "rounded bg-primary px-1.5 py-0.5 font-semibold leading-none text-primary-foreground",
+                      )}
+                    >
+                      {count}
+                    </span>
+                  )}
+                </NavLink>
+              );
+            })}
+          </div>
+        ))}
       </nav>
-      {o && (
-        <div className="px-5 pb-2 text-xs text-muted-foreground">{o.total} documents</div>
-      )}
       <ProcessingQueueButton />
     </>
   );

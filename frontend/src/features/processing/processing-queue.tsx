@@ -220,7 +220,7 @@ function QueueSection({
   return (
     <section>
       <div className="mb-2 flex items-center justify-between gap-2">
-        <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{title}</h3>
+        <h3 className="text-xs font-semibold text-muted-foreground">{title}</h3>
         <div className="flex items-center gap-2">
           {cancelAll && items.some((item) => item.cancellable) && (
             <button

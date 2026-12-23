@@ -3,9 +3,9 @@
 [![Build](https://github.com/PrimeAPI/docnest/actions/workflows/preview.yml/badge.svg)](https://github.com/PrimeAPI/docnest/actions/workflows/preview.yml)
 [![Security](https://github.com/PrimeAPI/docnest/actions/workflows/security.yml/badge.svg)](https://github.com/PrimeAPI/docnest/actions/workflows/security.yml)
 
-**A self-hosted, security-first document archive for scanned mail.** A scanner uploads PDFs or raw page images; DocNest runs selectable OCRmyPDF or Docling processing, recognizes sender, date, type and tags, groups recurring documents into series, stores the files in **Proton Drive** and makes everything searchable — without ever keeping readable document text in its database.
+**A self-hosted, security-first document archive for scanned mail.** A scanner uploads PDFs or raw page images; DocNest runs selectable OCRmyPDF or Docling processing, recognizes sender, date, type and tags, suggests a folder, stores the files in **Proton Drive** and makes everything searchable — without ever keeping readable document text in its database.
 
-- **Inbox workflow** — new, unread, todo and important documents at a glance; one click to mark done.
+- **Inbox workflow** — every new document once, under the folder it would go into, with your todos always beside it; one click files it and marks it done.
 - **Review mode** — go through the inbox one document at a time: PDF and OCR text side by side, select text to fill title, sender, date or tags, then “Save & next”.
 - **Upload from anywhere** — scanners use the upload API and may send raw page images (PNG, JPEG, TIFF, PNM, …) page by page; DocNest builds the PDF itself, so a Raspberry Pi next to a USB scanner needs no processing at all. In the browser just drag & drop PDFs onto DocNest.
 - **Full-text search over scans** — finds words that exist only as pixels in a scanned letter, with prefix and German compound-word matching (`versicherung` finds `Fahrzeugversicherung`).
@@ -15,10 +15,11 @@
 - **Overnight document review** — review a selection, folder or the archive, now or at a scheduled time. Choose an installed local model and a deadline, or run page checks without AI. Find duplicate scans and pages, split letters, missing pages and gaps; inspect the evidence, compare pages, edit the proposed changes and apply only what you choose. [How reviews work](docs/document-review.md).
 - **Edit pages and keep originals** — blank pages are hidden in Enhanced, not Original. Hiding or reordering pages keeps the same document without OCR or AI reprocessing; splitting keeps the first part's identity. Only extra parts and merged documents are new, reusing existing processed pages. Encrypted history and undo retain provenance; originals are never overwritten or permanently deleted. [Operation rules](docs/document-operations.md).
 - **Three views** — every document list switches between *List* (a table), *Compact* (rows with a small preview) and *Cards* (big previews); dialogs that name documents have the same switch, starting as a list. The Filing page has a quick search (title, sender, text) over the folder it shows.
-- **Filing for new documents** — every new document gets a suggested folder, approved in the inbox with one click. Documents arriving together are planned together, and later ones join the folders proposed for earlier ones, so a batch never scatters into near-duplicate folders. [How it works](docs/inbox-filing.md).
+- **Filing for new documents** — every new document gets a suggested folder, confirmed in the inbox with one click. Documents arriving together are planned together, and later ones join the folders proposed for earlier ones, so a batch never scatters into near-duplicate folders. [How it works](docs/inbox-filing.md).
 - **Android app** — file new documents, tick off to-dos, browse, search, view, share and print on your phone, and share photos or PDFs from other apps to DocNest. Paired with a QR code, unlocked with your fingerprint, nothing stored on the phone. [Android app](docs/android.md).
 - **Filing suggestions** — select the loose documents of a folder and DocNest proposes subfolders for them (`Work` → `Work/Verdienstabrechnungen/2026`), learning what each folder means from what is already in it. Add instructions (“Stadtwerke nach Wohnung/Nebenkosten”, “English folder names”) and ask again; move single documents between the suggested folders; nothing moves until you apply.
-- **Series** — monthly payslips, phone bills or bank statements are grouped and labelled (“March 2026”), with gaps highlighted.
+- **Similar documents** — an open document lists the ones about the same matter, by wording, sender, folder and tags.
+- **One name per sender** — “VRK” on a logo and “VRK Sachversicherung AG” in a footer are filed under the full name; doubles from earlier are offered to be joined.
 - **Human override** — every automatic value can be corrected; your edits are never overwritten.
 - **Document sharing** — revocable read-only links, optionally protected by a passphrase, with PDF downloads, optional original/OCR access and copyable direct enhanced-PDF links.
 - **Move to another server** — export the whole instance (database, master key, settings, Proton Drive sign-in, files not yet in Proton Drive) into one password-protected ZIP and import it on a new server — after you have set up your own sign-in there.
@@ -77,7 +78,7 @@ curl -X POST https://docs.your-domain.tld/api/upload/v1/documents \
   -F file=@scan.pdf -F bucket=Private/Taxes -F document_type=auto -F todo=true
 ```
 
-`bucket` is the folder path the document is filed in (see **Filing** in the web UI); missing folders are created automatically.
+`bucket` is the folder path the document is filed in (see **Folders** in the web UI); missing folders are created automatically.
 
 Raw scanner pages work too — DocNest turns them into the PDF:
 

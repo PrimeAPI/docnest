@@ -26,10 +26,10 @@ DocNest is a modular monolith: a Django backend and a React frontend in one repo
 | `apps/accounts` | Users, Argon2, TOTP, WebAuthn, recovery codes, throttling, sessions, auth API |
 | `apps/scanners` | Scanner clients, token auth, upload API (single request and page-by-page scan sessions), scanner management API |
 | `apps/documents` | Document model, encrypted field accessors, durable intake, file serving, document API |
-| `apps/taxonomy` | Folders (nested filing tree), filing suggestions, types, tags + aliases, correspondents, series, rules; their API |
+| `apps/taxonomy` | Folders (nested filing tree), filing suggestions, types, tags + aliases, correspondents (`senders.py`: which spellings are one sender), rules; their API |
 | `apps/mail` | Email import inbox: IMAP settings (encrypted password), sender allowlist, fetching, email-to-PDF |
 | `apps/processing` | Job queue, worker, pipeline stages, image-to-PDF assembly, PDF sanitizing/OCR/text/thumbnail tools |
-| `apps/analysis` | Metadata extraction, keyword knowledge, Naive Bayes classifiers, series detection, titles |
+| `apps/analysis` | Metadata extraction, keyword knowledge, Naive Bayes classifiers, background grouping of recurring documents (`series`, not shown: it gives filing its year folders and titles their pattern), titles |
 | `apps/assist` | Small assistant tasks and resumable overnight reviews: deterministic page checks, encrypted document notes, bounded model tools, critiques and reports |
 | `apps/paper` | Physical locations of paper originals (cabinet → binder), putting scanned documents away in batches, stack position of a document |
 | `apps/search` | Tokenizer, blind index, BM25 ranking, snippets |
@@ -59,7 +59,7 @@ The worker also backs up the database once a day: a `backup_database` job runs `
 
 ## Filing suggestions
 
-On request only: the user selects documents (the Filing page can select every document lying directly in a folder, across pages) and chooses *Suggest filing*. A `suggest_filing` job (its own lane, so it never waits behind processing) computes a proposal (`apps/taxonomy/filing.py`); the dialog polls it and shows one card per target folder.
+On request only: the user selects documents (the Folders page can select every document lying directly in a folder, across pages) and chooses *Suggest filing*. A `suggest_filing` job (its own lane, so it never waits behind processing) computes a proposal (`apps/taxonomy/filing.py`); the dialog polls it and shows one card per target folder.
 
 - **Rule:** a document only ever moves deeper below its own folder; an unfiled document may go anywhere.
 - **Grouping:** same series → same sender and type, split by the first title word (“Verdienstabrechnung …” vs “Lohnsteuerbescheinigung …”) → same sender → same first title word.

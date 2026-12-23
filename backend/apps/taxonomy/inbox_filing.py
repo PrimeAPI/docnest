@@ -10,7 +10,7 @@ So:
 1. **Batches are planned together.** The plan waits while documents uploaded close to the
    waiting ones (`BATCH_WINDOW`) are still being processed, up to `MAX_WAIT`. Then all of
    them are grouped at once, as the filing suggestions in `apps.taxonomy.filing` do: the
-   same series, the same sender and type, similar titles.
+   same sender and type, similar titles.
 2. **Open suggestions count as folders.** Every suggestion not yet decided is laid over the
    folder tree: the folders it would create become *proposed* folders, and its documents
    describe the folder they are going to. A later document matches them like real ones,
@@ -19,12 +19,20 @@ So:
 3. **Second chances.** A document nothing fitted is planned again with the next new
    documents: two of a kind may then make a folder together.
 
-Where a group goes, strongest first: the user's saved filing instructions; a folder whose
-documents share its series or sender and titles (`STRONG_MATCH`: that is how the user
-filed such documents before); otherwise the AI model's choice from the whole tree (an
-existing or proposed folder, or up to `MAX_NEW` new ones below one), checked against the
-tree; without a model, the rules of the filing suggestions. Year folders follow the
-target's habit. The base rule of the filing suggestions holds: a document the user put
+Where a document goes, strongest first:
+
+- the user's saved filing instructions;
+- **how the user filed such documents before** (`_precedent`): the folder that holds
+  documents of the same sender with nearly the same title. Decided per document, so the car
+  and the household invoice of one insurer part ways;
+- otherwise the AI model, asked one short question per document (few alike ones together)
+  with the folders to choose from as a closed list (`ai.choose_folder`), then for a new
+  folder's name when none fits. Each answer is laid over the tree before the next question,
+  so the second document of a kind sees the folder proposed for the first;
+- without a model, the rules of the filing suggestions.
+
+An unreachable model is waited for (`MODEL_WAIT`) before the rules decide. Year folders follow
+the target's habit. The base rule of the filing suggestions holds: a document the user put
 into a folder only goes deeper below it; one without a folder, or with only the folder a
 scanner puts everything into, may go anywhere.
 """
@@ -32,6 +40,7 @@ scanner puts everything into, may go anywhere.
 from __future__ import annotations
 
 import logging
+import re
 from collections import Counter, defaultdict
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -43,14 +52,14 @@ from django.utils import timezone
 
 from apps.analysis import ai
 from apps.crypto.aead import decrypt_text, encrypt_text
-from apps.documents import alterations
+from apps.documents import alterations, crypto_fields
 from apps.documents.models import Document, Source
 from apps.processing import queue
 from apps.processing.models import Job, SystemState
 from apps.processing.preferences import get_ai_model
 from apps.taxonomy import filing
 from apps.taxonomy.filing import Doc, Group, Tree
-from apps.taxonomy.models import Correspondent, FilingSuggestion, Folder
+from apps.taxonomy.models import FilingSuggestion, Folder
 from apps.taxonomy.services import MAX_FOLDER_DEPTH, fold, folder_paths
 
 logger = logging.getLogger(__name__)
@@ -59,9 +68,38 @@ ENABLED_KEY = "inbox_filing"
 BATCH_WINDOW = timedelta(minutes=10)  # documents uploaded this close together are planned together
 MAX_WAIT = timedelta(minutes=20)  # ... but a plan waits no longer than this for the rest of a batch
 WAIT_SECONDS = 30
-STRONG_MATCH = 3.5  # from this score (filing._score) a folder is taken without asking the model
-MAX_NEW = 2  # new folders the AI model may add below an existing one
-MAX_PLAN = 200  # documents planned in one run; the rest in the next
+MODEL_WAIT = timedelta(hours=2)  # how long a plan waits for an AI model that cannot be reached
+MODEL_RETRY_SECONDS = 300
+PRECEDENT = 0.9  # from this likeness (`_likeness`) on, a filed document decides without the model
+PRECEDENT_SHARE = 0.7  # ... if no other folder holds one about as like it
+ALIKE = 0.8  # titles of one sender and type this alike are one question to the model
+# Folder names that say nothing about what belongs in them. While nothing lies in such a folder,
+# the model is not offered it: it would put everything there that fits nowhere else.
+CATCH_ALL = {
+    "private",
+    "privat",
+    "personal",
+    "persoenlich",
+    "allgemein",
+    "allgemeines",
+    "general",
+    "sonstiges",
+    "diverses",
+    "verschiedenes",
+    "misc",
+    "miscellaneous",
+    "other",
+    "scans",
+    "scan",
+    "inbox",
+    "eingang",
+    "dokumente",
+    "documents",
+}
+SALUTATION = re.compile(r"^\s*(?:Sehr geehrte|Guten Tag|Liebe[rs]? |Hallo |Dear )", re.M)
+MAX_NEW = 2  # new folders a path may add below an existing one
+MAX_PLAN = 50  # documents planned in one run; the rest in the next
+MAX_LONELY = 20  # documents nothing fitted before that are tried again
 LOCK = 0x646F_636E  # advisory lock: one plan at a time, also across workers
 Suggestion = FilingSuggestion.State
 
@@ -165,7 +203,12 @@ def run(payload: dict[str, object]) -> None:
             logger.debug("filing plan waits for its batch", extra={"documents": len(fresh)})
             schedule(since.isoformat(), WAIT_SECONDS)
             return
-        plan(fresh)
+        try:
+            plan(fresh, wait_for_model=timezone.now() - since < MODEL_WAIT)
+        except (ai.ModelUnavailable, ai.ModelCrashed) as exc:
+            logger.warning("filing waits for the AI model", extra={"error": str(exc)[:300]})
+            schedule(since.isoformat(), MODEL_RETRY_SECONDS)
+            return
     if len(fresh) >= MAX_PLAN:
         schedule()
 
@@ -181,11 +224,14 @@ class Planned:
     named_by: str
 
 
-def plan(fresh: list[Document]) -> dict[int, Planned | None]:
-    """Plan `fresh` documents, together with earlier ones nothing fitted; store and return the plans."""
+def plan(fresh: list[Document], *, wait_for_model: bool = False) -> dict[int, Planned | None]:
+    """Plan `fresh` documents, together with earlier ones nothing fitted; store and return the plans.
+
+    `wait_for_model`: raise when the AI model cannot be reached instead of letting the rules decide.
+    """
     lonely = Document.objects.filter(
         deleted_at__isnull=True, status=Document.Status.NEW, filing_suggestion__state=Suggestion.NONE
-    )
+    ).order_by("-uploaded_at")[:MAX_LONELY]
     documents = {d.pk: d for d in [*fresh, *lonely]}
     docs = filing._load_docs([str(d.uuid) for d in documents.values()])
     pending = list(
@@ -207,6 +253,8 @@ def plan(fresh: list[Document]) -> dict[int, Planned | None]:
         try:
             wishes = ai.read_filing_wishes(model, options.instructions)
         except (ai.ModelUnavailable, ai.ModelFailed, ai.ModelCrashed) as exc:
+            if wait_for_model and not isinstance(exc, ai.ModelFailed):
+                raise
             logger.warning("the AI model could not read the filing instructions", extra={"error": str(exc)})
 
     plans: dict[int, Planned | None] = {d.pk: None for d in docs}
@@ -215,7 +263,7 @@ def plan(fresh: list[Document]) -> dict[int, Planned | None]:
         if d.title:
             by_base[_base(documents[d.pk])].append(d)
     for base, members in by_base.items():
-        for g in _plan_base(members, tree, base, options, model, wishes):
+        for g in _plan_base(members, tree, base, options, model, wishes, wait_for_model):
             anchor, new = tree.real(g.anchor_id, g.new)
             joins = g.anchor_id is not None and g.anchor_id in tree.proposed
             reason = g.reason + (" — joins a folder proposed for other new documents" if joins else "")
@@ -255,22 +303,27 @@ def _plan_base(
     options: filing.Options,
     model: str,
     wishes: ai.FilingWishes,
+    wait_for_model: bool,
 ) -> list[Group]:
     hits: Counter[int] = Counter()
     unassigned: list[Doc] = []
-    wished, members = filing._apply_wishes(wishes.rules, members, tree, base, options, hits, unassigned)
-    groups = filing.group_documents(members)
-    for g in groups:
+    groups, members = filing._apply_wishes(wishes.rules, members, tree, base, options, hits, unassigned)
+    rest: list[Doc] = []
+    for d in members:
+        known = _precedent(d, tree, base)
+        if known is None:
+            rest.append(d)
+        else:
+            groups.append(Group([d], known[1], anchor_id=known[0], matched=True))
+    if model and rest:
+        chosen, rest = _ask_model(model, _alike(rest), tree, base, options, wishes.style, wait_for_model)
+        groups.extend(chosen)
+    by_rules = filing.group_documents(rest)
+    for g in by_rules:
         filing.place(g, tree, base)
-    ask = [g for g in groups if not (g.matched and g.score >= STRONG_MATCH)]
-    if ask and model:
-        try:
-            _choose_with_model(model, ask, tree, base, options, wishes.style)
-        except (ai.ModelUnavailable, ai.ModelFailed, ai.ModelCrashed) as exc:
-            logger.warning("AI filing failed; the rules decide", extra={"error": str(exc)})
-    filing._name_with_rules([g for g in ask if not g.by_model], tree, base, options)
+    filing._name_with_rules(by_rules, tree, base, options)
     placed: list[Group] = []
-    for g in filing._merge_same_target([*wished, *(g for g in groups if g.matched or g.new)]):
+    for g in filing._merge_same_target([*groups, *(g for g in by_rules if g.matched or g.new)]):
         # A new folder for one document only when the model chose it from the whole tree.
         if g.new and len(g.docs) < filing.MIN_NEW_FOLDER and not (g.wished or g.by_model):
             continue
@@ -278,33 +331,170 @@ def _plan_base(
     return placed
 
 
-def _choose_with_model(
-    model: str, groups: list[Group], tree: Tree, base: int | None, options: filing.Options, style: str | None
-) -> None:
-    ordered = sorted(groups, key=lambda g: -len(g.docs))[: filing.MAX_MODEL_GROUPS]
-    paths = ai.choose_folders(
-        model,
-        folders=_listing(tree, base, ordered),
-        groups=[
-            ai.FolderGroup(
-                titles=[d.title for d in g.docs[:4]],
-                sender=g.docs[0].corr_name if all(d.corr_id == g.docs[0].corr_id for d in g.docs) else None,
-                doc_type=g.docs[0].type_name if all(d.type_id == g.docs[0].type_id for d in g.docs) else None,
-                count=len(g.docs),
+# --- How the user filed such documents before
+
+
+def _same_word(a: str, b: str) -> float:
+    """1 when equal; one inside the other counts by how much of it that is: "versicherung" says
+    little about "hausratversicherung". Not merely alike words: "Grundsteuerbescheid" and
+    "Hundesteuerbescheid" differ in the letters that matter."""
+    if a == b:
+        return 1.0
+    short, long = sorted((a, b), key=len)
+    return len(short) / len(long) if len(short) >= 5 and short in long else 0.0
+
+
+def _title_likeness(a: set[str], b: set[str]) -> float:
+    """Share of the title words two titles have in common, 0 to 1."""
+    if not a or not b:
+        return 0.0
+    shared = sum(max(_same_word(x, y) for y in b) for x in a)
+    return min(1.0, 2 * shared / (len(a) + len(b)))
+
+
+def _likeness(d: Doc, f: filing.Filed) -> float:
+    same_sender = 0.45 if d.corr_id and d.corr_id == f.corr_id else 0.0
+    same_type = 0.15 if d.type_id and d.type_id == f.type_id else 0.0
+    return same_sender + same_type + 0.4 * _title_likeness(set(d.words), f.words)
+
+
+def _precedent(d: Doc, tree: Tree, base: int | None) -> tuple[int, str] | None:
+    """(folder, reason) when documents just like this one lie in one folder below `base`."""
+    closest: dict[int, tuple[float, str]] = {}  # per folder: one exact match beats many similar ones
+    for f in tree.filed:
+        likeness = _likeness(d, f)
+        if likeness < 0.5:
+            continue
+        pk: int | None = f.folder_id
+        while pk is not None and pk in tree.folders and filing.YEAR.match(tree.folders[pk].name):
+            pk = tree.folders[pk].parent_id
+        if pk is None or pk == base or not _is_below(tree, pk, base):
+            continue
+        if likeness > closest.get(pk, (0.0, ""))[0]:
+            closest[pk] = (likeness, f.title)
+    if not closest:
+        return None
+    best = max(closest, key=lambda pk: closest[pk][0])
+    likeness, title = closest[best]
+    weight = {pk: value**12 for pk, (value, _) in closest.items()}  # 0.9 counts a third of 1.0
+    if likeness < PRECEDENT or weight[best] < PRECEDENT_SHARE * sum(weight.values()):
+        return None
+    return best, f"like “{title}”"
+
+
+def _is_below(tree: Tree, pk: int | None, base: int | None) -> bool:
+    if base is None:
+        return True
+    while pk is not None and pk in tree.folders:
+        pk = tree.folders[pk].parent_id
+        if pk == base:
+            return True
+    return False
+
+
+# --- Asking the model
+
+
+def _alike(docs: list[Doc]) -> list[Group]:
+    """Documents that are one question: sender and type are the same, the titles alike."""
+    groups: list[Group] = []
+    for d in docs:
+        for g in groups:
+            first = g.docs[0]
+            if (d.corr_id, d.type_id) == (first.corr_id, first.type_id) and _title_likeness(
+                set(d.words), set(first.words)
+            ) >= ALIKE:
+                g.docs.append(d)
+                break
+        else:
+            groups.append(Group([d], ""))
+    return groups
+
+
+def _ask_model(
+    model: str,
+    groups: list[Group],
+    tree: Tree,
+    base: int | None,
+    options: filing.Options,
+    style: str | None,
+    wait_for_model: bool,
+) -> tuple[list[Group], list[Doc]]:
+    """(groups the model found a folder for, documents left to the rules)."""
+    chosen: list[Group] = []
+    rest: list[Doc] = []
+    below = _path(tree, base, None)
+    for number, g in enumerate(groups):
+        first = g.docs[0]
+        document = ai.NewDocument(
+            titles=[d.title for d in g.docs],
+            sender=first.corr_name,
+            doc_type=first.type_name,
+            text=_text(first),
+        )
+        folders = _listing(tree, base, g)
+        try:
+            path, about = ai.choose_folder(
+                model,
+                folders=[f for f in folders if f.examples or not _is_catch_all(f.path)],
+                document=document,
+                below=below,
+                allow_new=options.new_folders,
             )
-            for g in ordered
-        ],
-        below=_path(tree, base, None),
-        style=style,
-        allow_new=options.new_folders,
-    )
-    for g, path in zip(ordered, paths, strict=True):
-        target = resolve(path, tree, base, allow_new=options.new_folders) if path else None
+            inside = path if options.new_folders and _only_holds_folders(tree, base, path) else None
+            if path == ai.NEW_FOLDER or inside:
+                named = ai.name_new_folder(
+                    model, folders=folders, document=document, below=below, inside=inside, style=style
+                )
+                path = named or inside or ai.NO_FOLDER
+        except ai.ModelFailed as exc:
+            logger.warning("AI filing failed for a document; the rules decide", extra={"error": str(exc)})
+            rest.extend(g.docs)
+            continue
+        except (ai.ModelUnavailable, ai.ModelCrashed) as exc:
+            if wait_for_model:
+                raise
+            logger.warning("AI filing is not possible; the rules decide", extra={"error": str(exc)})
+            rest.extend(d for left in groups[number:] for d in left.docs)
+            break
+        target = None
+        if path != ai.NO_FOLDER:
+            target = resolve(path, tree, base, allow_new=options.new_folders)
         if target is None:
-            continue  # unusable: the rules decide
+            rest.extend(g.docs)
+            continue
         g.anchor_id, g.new = target
         g.matched, g.by_model = not g.new, True
-        g.reason = f"{g.reason} — chosen by the AI model"
+        g.reason = about or "chosen by the AI model"
+        chosen.append(g)
+        # The next question sees the folder this one makes.
+        parent = g.anchor_id
+        for name in g.new:
+            parent = tree.propose(parent, name)
+        if parent is not None and g.new:
+            tree._example(parent, first.title)
+    return chosen, rest
+
+
+def _is_catch_all(path: str) -> bool:
+    return fold(path.rsplit("/", 1)[-1]) in CATCH_ALL
+
+
+def _only_holds_folders(tree: Tree, base: int | None, path: str) -> bool:
+    """A folder the user keeps free of loose documents ("Versicherungen" with one folder per policy)."""
+    target = resolve(path, tree, base, allow_new=False)
+    if target is None or target[0] is None:
+        return False
+    return bool(tree.subfolders(target[0])) and not tree.profiles[target[0]].examples
+
+
+def _text(d: Doc) -> str:
+    document = Document.objects.filter(pk=d.pk).first()
+    text = crypto_fields.get_content(document) if document else ""
+    # The model reads only a few lines: they start at the subject, not at the letterhead.
+    if salutation := SALUTATION.search(text):
+        text = text[max(0, salutation.start() - 120) :]
+    return text
 
 
 def _path(tree: Tree, pk: int | None, base: int | None) -> str:
@@ -316,7 +506,7 @@ def _path(tree: Tree, pk: int | None, base: int | None) -> str:
     return "/".join(reversed(names))
 
 
-def _listing(tree: Tree, base: int | None, groups: list[Group]) -> list[ai.TreeFolder]:
+def _listing(tree: Tree, base: int | None, group: Group) -> list[ai.TreeFolder]:
     """The folders below `base` the model may choose from; the likeliest when there are many."""
     below: list[int] = []
     level: list[int | None] = [base]
@@ -327,7 +517,7 @@ def _listing(tree: Tree, base: int | None, groups: list[Group]) -> list[ai.TreeF
         below.extend(found)
         level = list(found)
     if len(below) > ai.MAX_PLACE_FOLDERS:
-        likely = sorted(below, key=lambda pk: -max(filing._score(g, tree.profiles[pk])[0] for g in groups))[
+        likely = sorted(below, key=lambda pk: -filing._score(group, tree.profiles[pk])[0])[
             : ai.MAX_PLACE_FOLDERS // 2
         ]
         keep = set(tree.children.get(base, []))
@@ -337,12 +527,11 @@ def _listing(tree: Tree, base: int | None, groups: list[Group]) -> list[ai.TreeF
                 keep.add(up)
                 up = tree.folders[up].parent_id
         below = [pk for pk in below if pk in keep][: ai.MAX_PLACE_FOLDERS]
-    names = dict(Correspondent.objects.values_list("pk", "name"))
     out = [
         ai.TreeFolder(
             path=_path(tree, pk, base),
             count=tree.profiles[pk].total,
-            senders=[names[c] for c, _ in tree.profiles[pk].corrs.most_common(3) if c in names],
+            examples=list(tree.profiles[pk].examples),
             proposed=pk in tree.proposed,
         )
         for pk in below
@@ -448,33 +637,42 @@ class Folders:
 # --- The user's decision ----------------------------------------------------------------------
 
 
-def accept(uuids: list[str], target: tuple[int | None, list[str]] | None = None) -> tuple[int, int]:
+def accept(
+    uuids: list[str], target: tuple[int | None, list[str]] | None = None, *, status: str | None = None
+) -> tuple[int, int]:
     """Move documents where their suggestion says, or to `target` (anchor, new folders) instead.
 
-    Returns (moved, created folders). The user decides here, so any folder may be the target.
+    `status`: also set it, in the same step ("done" takes a document out of the inbox).
+    Returns (moved, created folders). The user decides here, so any folder may be the target,
+    also for a document that has no suggestion.
     """
     moved = created = 0
     with transaction.atomic():
         parents: dict[int, int | None] = dict(Folder.objects.values_list("pk", "parent_id"))
-        suggestions = FilingSuggestion.objects.select_for_update().filter(
-            document__uuid__in=uuids, document__deleted_at__isnull=True
-        )
-        if target is None:
-            suggestions = suggestions.filter(state=Suggestion.PENDING)
-        for s in suggestions:
-            anchor, new = target or (s.anchor_id, s.new)
+        suggestions = {
+            s.document_id: s
+            for s in FilingSuggestion.objects.select_for_update().filter(document__uuid__in=uuids)
+        }
+        for document in Document.objects.select_for_update().filter(uuid__in=uuids, deleted_at__isnull=True):
+            s = suggestions.get(document.pk)
+            if target is None and (s is None or s.state != Suggestion.PENDING):
+                continue
+            anchor, new = target or (s.anchor_id, s.new)  # type: ignore[union-attr]
             folder, made = filing.ensure_target(anchor, filing.clean_names(new), parents)
             created += made
-            document = Document.objects.select_for_update().get(pk=s.document_id)
+            before = alterations.snapshot(document)
             if document.folder_id != folder.pk:
-                before = alterations.snapshot(document)
                 document.folder = folder
-                document.set_source("folder", Source.USER)
-                document.save(update_fields=["folder", "field_sources", "updated_at"])
-                alterations.record_edit(document, before)
                 moved += 1
-            s.state, s.anchor, s.new, s.decided_at = Suggestion.ACCEPTED, folder, [], timezone.now()
-            s.save(update_fields=["state", "anchor", "new", "decided_at"])
+            document.set_source("folder", Source.USER)
+            if status is not None:
+                document.status = status
+                document.set_source("status", Source.USER)
+            document.save(update_fields=["folder", "status", "field_sources", "updated_at"])
+            alterations.record_edit(document, before)
+            if s is not None:
+                s.state, s.anchor, s.new, s.decided_at = Suggestion.ACCEPTED, folder, [], timezone.now()
+                s.save(update_fields=["state", "anchor", "new", "decided_at"])
     return moved, created
 
 
@@ -482,6 +680,13 @@ def dismiss(uuids: list[str]) -> int:
     return FilingSuggestion.objects.filter(
         document__uuid__in=uuids, state__in=[Suggestion.PENDING, Suggestion.NONE]
     ).update(state=Suggestion.DISMISSED, decided_at=timezone.now())
+
+
+def reopen(uuids: list[str]) -> int:
+    """After an undo: ask again. The folder the documents went to exists by now, so it is the target."""
+    return FilingSuggestion.objects.filter(document__uuid__in=uuids, state=Suggestion.ACCEPTED).update(
+        state=Suggestion.PENDING, decided_at=None
+    )
 
 
 def filed_by_user(document_ids: list[int], folder_id: int | None) -> None:

@@ -20,8 +20,6 @@ export const keys = {
   folders: ["folders"] as const,
   types: ["types"] as const,
   correspondents: ["correspondents"] as const,
-  series: ["series"] as const,
-  seriesDetail: (id: number) => ["series", id] as const,
   rules: ["rules"] as const,
   scanners: ["scanners"] as const,
   devices: ["devices"] as const,
@@ -73,7 +71,6 @@ export type DocumentQuery = {
   document_type?: number[];
   correspondent?: number[];
   tag?: number[];
-  series?: number;
   status?: ("new" | "todo" | "done")[];
   important?: boolean;
   unread?: boolean;
@@ -123,7 +120,8 @@ export function useInvalidateDocuments() {
     qc.invalidateQueries({ queryKey: ["reviews"] });
     qc.invalidateQueries({ queryKey: keys.overview });
     qc.invalidateQueries({ queryKey: keys.processingQueue });
-    qc.invalidateQueries({ queryKey: ["series"] });
+    qc.invalidateQueries({ queryKey: keys.correspondents });
+    qc.invalidateQueries({ queryKey: ["similar"] });
     qc.invalidateQueries({ queryKey: keys.tags });
     qc.invalidateQueries({ queryKey: keys.folders });
   };
@@ -194,7 +192,4 @@ export function useCorrespondents() {
     queryKey: keys.correspondents,
     queryFn: () => call(() => client.GET("/api/v1/correspondents")),
   });
-}
-export function useSeriesList() {
-  return useQuery({ queryKey: keys.series, queryFn: () => call(() => client.GET("/api/v1/series")) });
 }

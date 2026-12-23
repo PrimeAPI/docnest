@@ -93,10 +93,42 @@ def find_correspondent(name: str) -> Correspondent | None:
     if c:
         return c
     folded = fold(name)
-    for corr in Correspondent.objects.all():
-        if fold(corr.name) == folded or any(fold(a) == folded for a in corr.aliases):
+    known = [(corr, [corr.name, *corr.aliases]) for corr in Correspondent.objects.all()]
+    for corr, names in known:
+        if any(fold(n) == folded for n in names):
             return corr
+    # "Nordlicht Versicherung" and "Nordlicht Versicherung AG" are one sender.
+    bare = fold(without_legal_form(name))
+    if len(bare) >= 4:
+        for corr, names in known:
+            if any(fold(without_legal_form(n)) == bare for n in names):
+                return corr
     return None
+
+
+LEGAL_FORM = re.compile(
+    r"[\s,]+(?:gemeinnützige\s+)?(?:(?:g?gmbh|mbh|ug|ag|se|kg|kgaa|ohg|gbr|eg|e\.\s?g\.|e\.\s?k\.|e\.\s?v\.|ev"
+    r"|aktiengesellschaft|vvag|a\.\s?g\.|ltd\.?|inc\.?|s\.?a\.?|b\.?v\.?|\(haftungsbeschränkt\)|co\.?)|&(?=\s*co))(?=[\s,]|$)",
+    re.I,
+)
+
+
+def without_legal_form(name: str) -> str:
+    """ "Autohaus Berger GmbH & Co. KG" → "Autohaus Berger"."""
+    return re.sub(r"[\s,&]+$", "", LEGAL_FORM.sub("", name)) or name
+
+
+def merge_correspondents(source: Correspondent, target: Correspondent) -> None:
+    """Move everything from `source` to `target`; keep its spellings as aliases."""
+    from apps.documents.models import Document
+
+    with transaction.atomic():
+        Document.objects.filter(correspondent=source).update(correspondent=target)
+        source.series_set.update(correspondent=target)
+        source.matchrule_set.update(correspondent=target)
+        target.aliases = sorted({*target.aliases, *source.aliases, source.name} - {target.name})
+        target.save(update_fields=["aliases"])
+        source.delete()
 
 
 MAX_LEARNED_ALIASES = 30

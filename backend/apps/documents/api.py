@@ -17,7 +17,7 @@ from ninja.files import UploadedFile
 from apps.analysis import ai
 from apps.audit.service import audit
 from apps.crypto.aead import decrypt_text
-from apps.documents import alterations, crypto_fields, files, pages
+from apps.documents import alterations, crypto_fields, files, pages, similar
 from apps.documents.intake import (
     IntakeError,
     IntakeRequest,
@@ -34,7 +34,7 @@ from apps.search import index as search_index
 from apps.search.snippets import make_snippet
 from apps.storage.backends import StorageAuthError, StorageError
 from apps.taxonomy import inbox_filing
-from apps.taxonomy.models import Correspondent, DocumentType, FilingSuggestion, Folder, Series, Tag
+from apps.taxonomy.models import Correspondent, DocumentType, FilingSuggestion, Folder, Tag
 from apps.taxonomy.services import (
     find_correspondent,
     folder_paths,
@@ -79,8 +79,6 @@ class DocumentListItem(Schema):
     folder: FolderRefOut | None
     document_type: RefOut | None
     correspondent: RefOut | None
-    series: RefOut | None
-    period_label: str
     tags: list[TagRefOut]
     status: str
     is_important: bool
@@ -90,7 +88,6 @@ class DocumentListItem(Schema):
     page_count: int
     processing_state: str
     processing_error: str
-    has_series_suggestion: bool
     score: float | None = None
     snippet: SnippetOut | None = None
 
@@ -160,7 +157,6 @@ class FilingSuggestionOut(Schema):
 
 
 class DocumentDetail(DocumentListItem):
-    series_suggestion: RefOut | None
     filing_suggestion: FilingSuggestionOut | None  # where it should be filed, awaiting approval
     field_sources: dict[str, object]
     extracted: dict[str, object]
@@ -190,7 +186,6 @@ class DocumentFilters(Schema):
     document_type: list[int] = Field(default_factory=list)
     correspondent: list[int] = Field(default_factory=list)
     tag: list[int] = Field(default_factory=list)
-    series: int | None = None
     status: list[Literal["new", "todo", "done"]] = Field(default_factory=list)
     important: bool | None = None
     unread: bool | None = None
@@ -227,10 +222,6 @@ class DocumentPatch(Schema):
     tag_names: list[str] | None = None
     status: Literal["new", "todo", "done"] | None = None
     is_important: bool | None = None
-    series_id: int | None = None
-    clear_series: bool = False
-    accept_series_suggestion: bool = False
-    reject_series_suggestion: bool = False
     has_paper: bool | None = None
     paper_location_id: int | None = None  # put away (on top of that location's stack)
     clear_paper_location: bool = False
@@ -305,7 +296,7 @@ class BulkOut(Schema):
 def base_queryset() -> QuerySet[Document]:
     return (
         Document.objects.filter(deleted_at__isnull=True)
-        .select_related("folder", "document_type", "correspondent", "series")
+        .select_related("folder", "document_type", "correspondent")
         .prefetch_related("documenttag_set__tag")
     )
 
@@ -314,7 +305,7 @@ def get_document(doc_id: UUID, *, trashed: bool = False) -> Document:
     """An active document; with `trashed`, one in the trash too (its files are kept)."""
     qs = base_queryset()
     if trashed:
-        qs = qs.model.objects.select_related("folder", "document_type", "correspondent", "series")
+        qs = qs.model.objects.select_related("folder", "document_type", "correspondent")
     document = qs.filter(uuid=doc_id).first()
     if document is None:
         raise HttpError(404, "Document not found")
@@ -354,8 +345,6 @@ def to_list_item(
         folder=_folder_ref(document, paths),
         document_type=_ref(document.document_type),
         correspondent=_ref(document.correspondent),
-        series=_ref(document.series),
-        period_label=document.period_label,
         tags=tags,
         status=document.status,
         is_important=document.is_important,
@@ -365,7 +354,6 @@ def to_list_item(
         page_count=len(pages.visible_numbers(document)),
         processing_state=document.processing_state,
         processing_error=document.processing_error,
-        has_series_suggestion=document.series_suggestion_id is not None,
         score=score,
         snippet=SnippetOut(text=snippet.text, highlights=snippet.highlights) if snippet else None,  # type: ignore[attr-defined]
     )
@@ -376,7 +364,6 @@ def to_detail(document: Document) -> DocumentDetail:
     events = ProcessingEvent.objects.filter(document=document).order_by("-created_at")[:30]
     return DocumentDetail(
         **item.dict(),
-        series_suggestion=_ref(document.series_suggestion),
         filing_suggestion=_filing_suggestion(document),
         field_sources={k: v for k, v in document.field_sources.items() if k != "tags_removed"},
         extracted=crypto_fields.get_extracted(document),
@@ -501,8 +488,6 @@ def apply_filters(qs: QuerySet[Document], f: DocumentFilters) -> QuerySet[Docume
         qs = qs.filter(correspondent_id__in=f.correspondent)
     for tag_id in f.tag:  # all selected tags must be present
         qs = qs.filter(documenttag__tag_id=tag_id)
-    if f.series is not None:
-        qs = qs.filter(series_id=f.series)
     if f.status:
         qs = qs.filter(status__in=f.status)
     if f.important is not None:
@@ -726,7 +711,6 @@ def update_document(request: HttpRequest, doc_id: UUID, data: DocumentPatch) -> 
         document = Document.objects.select_for_update().get(pk=get_document(doc_id).pk)
         before = alterations.snapshot(document)
         changed: list[str] = []
-        series_to_refresh: set[int] = set()
 
         if data.title is not None:
             title = data.title.strip()
@@ -787,34 +771,6 @@ def update_document(request: HttpRequest, doc_id: UUID, data: DocumentPatch) -> 
             document.is_important = data.is_important
             changed.append("is_important")
 
-        if data.clear_series:
-            if document.series_id:
-                series_to_refresh.add(document.series_id)
-            document.series = None
-            document.period_label = ""
-            document.set_source("series", Source.USER)
-            changed.append("series")
-        elif data.series_id is not None:
-            if not Series.objects.filter(pk=data.series_id).exists():
-                raise HttpError(400, "Unknown series")
-            if document.series_id:
-                series_to_refresh.add(document.series_id)
-            document.series_id = data.series_id
-            document.series_suggestion = None
-            series_to_refresh.add(data.series_id)
-            document.set_source("series", Source.USER)
-            changed.append("series")
-        elif data.accept_series_suggestion and document.series_suggestion_id:
-            document.series_id = document.series_suggestion_id
-            document.series_suggestion = None
-            series_to_refresh.add(document.series_id)
-            document.set_source("series", Source.USER)
-            changed.append("series")
-        elif data.reject_series_suggestion:
-            document.series_suggestion = None
-            document.set_source("series", Source.USER)
-            changed.append("series")
-
         if data.has_paper is not None:
             document.has_paper = data.has_paper
             if not data.has_paper:
@@ -862,17 +818,8 @@ def update_document(request: HttpRequest, doc_id: UUID, data: DocumentPatch) -> 
             document.save(update_fields=["field_sources"])
             changed.append("tags")
 
-    from apps.analysis.series import refresh_series
-
-    for series_id in series_to_refresh:
-        s = Series.objects.filter(pk=series_id).first()
-        if s:
-            if s.is_suggested and "series" in changed:
-                s.is_suggested = False
-                s.save(update_fields=["is_suggested"])
-            refresh_series(s)
     if changed:
-        if {"title", "correspondent", "document_type", "tags", "series"} & set(changed):
+        if {"title", "correspondent", "document_type", "tags"} & set(changed):
             reindex_quietly(document)
         if {"document_type", "correspondent", "tags"} & set(changed):
             SystemState.objects.update_or_create(key="classifier_dirty", defaults={"value": {"dirty": True}})
@@ -955,6 +902,12 @@ def document_text(request: HttpRequest, doc_id: UUID) -> dict[str, str]:
         "format": content.format if content else "text",
         "backend": document.ocr_backend or get_default_ocr_backend(),
     }
+
+
+@router.get("/{doc_id}/similar", response=list[DocumentListItem])
+def similar_documents(request: HttpRequest, doc_id: UUID) -> list[DocumentListItem]:
+    paths = folder_paths()
+    return [to_list_item(d, paths=paths) for d in similar.find(get_document(doc_id), base_queryset())]
 
 
 @router.get("/{doc_id}/structure", response=StructureOut)

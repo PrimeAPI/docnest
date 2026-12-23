@@ -56,8 +56,8 @@ def test_payslips_form_a_series_with_periods(scanner, api):
     assert all(d.document_type.slug == "statement" for d in docs)
     assert "Salary" in {t.name for t in docs[0].tags.all()}
 
-    detail = api.get(f"/api/v1/series/{series.pk}").json()
-    assert len(detail["members"]) == 4 and detail["missing_periods"] == []
+    others = api.get(f"/api/v1/documents/{docs[0].uuid}/similar").json()
+    assert {d["id"] for d in others} == {str(d.uuid) for d in docs[1:]}
 
     # A user-written title becomes the pattern for the next member
     api.patch(f"/api/v1/documents/{docs[-1].uuid}", {"title": "Payslip April 2026"}, content_type=J)
@@ -298,3 +298,24 @@ def test_restore_diacritics_only_follows_the_documents_majority_spelling():
     )
     assert docling_fields.restore_diacritics("FUR", evidence) == "FÜR"
     assert docling_fields.restore_diacritics("Musik", evidence) == "Musik"
+
+
+@pytest.mark.django_db
+def test_a_learned_title_is_only_used_for_letters_with_the_same_subject():
+    from apps.analysis import titles
+    from tests.test_filing import make_doc
+
+    series = Series.objects.create(name="Nordlicht")
+    old = make_doc("Mein Hausrat 2025", None)
+    crypto_fields.set_extracted(old, {"subject": "Beitragsrechnung Hausratversicherung 2025"})
+    old.set_source("title", "user")
+    new = make_doc("Scan", None)
+    for doc, period in ((old, "2025"), (new, "2026")):
+        doc.series, doc.period_label = series, period
+        doc.save()
+    assert titles.generate(new, "Beitragsrechnung Hausratversicherung 2026") == "Mein Hausrat 2026"
+    kfz = "Beitragsrechnung Kfz-Versicherung 2026"
+    assert titles.generate(new, kfz) == kfz
+    new.period_label = "2026-01-08"  # comes irregularly
+    subject = "Beitragsrechnung Hausratversicherung 2026"
+    assert titles.generate(new, subject) == subject

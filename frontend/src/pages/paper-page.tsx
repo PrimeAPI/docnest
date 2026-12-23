@@ -176,7 +176,7 @@ function Stack({ location, depth }: { location: PaperLocation; depth: number }) 
     <div className="flex gap-4 bg-muted/30 px-3 py-3" style={{ paddingLeft: `${40 + depth * 20}px` }}>
       <BinderPictogram capacity={location.capacity} total={total} below={0} sheets={0} className="hidden sm:block" />
       <ol className="min-w-0 flex-1 text-sm">
-        <li className="pb-1 text-xs font-medium uppercase tracking-wide text-muted-foreground">Top</li>
+        <li className="pb-1 text-xs font-medium text-muted-foreground">Top</li>
         {docs.map((d) => (
           <li key={d.id} className="flex items-center gap-3 border-t py-1">
             <span className="w-24 shrink-0 text-xs tabular-nums text-muted-foreground" title="Depth from the top">
@@ -191,7 +191,7 @@ function Stack({ location, depth }: { location: PaperLocation; depth: number }) 
             </span>
           </li>
         ))}
-        <li className="border-t pt-1 text-xs font-medium uppercase tracking-wide text-muted-foreground">Bottom</li>
+        <li className="border-t pt-1 text-xs font-medium text-muted-foreground">Bottom</li>
       </ol>
     </div>
   );

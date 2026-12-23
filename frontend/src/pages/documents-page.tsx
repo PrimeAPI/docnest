@@ -6,7 +6,6 @@ import {
   useCorrespondents,
   useDocuments,
   useFolders,
-  useSeriesList,
   useTags,
   useTypes,
 } from "@/api/queries";
@@ -39,8 +38,6 @@ function parseQuery(params: URLSearchParams): DocumentQuery {
     const v = numbers(params, key);
     if (v.length) q[key] = v;
   }
-  const series = params.get("series");
-  if (series) q.series = Number(series);
   const paperLocation = params.get("paper_location");
   if (paperLocation) q.paper_location = Number(paperLocation);
   const status = params.getAll("status") as DocumentQuery["status"];
@@ -166,7 +163,7 @@ export function DocumentsPage() {
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
     <div className="border-b py-3 first:pt-0 last:border-b-0">
-      <h4 className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">{title}</h4>
+      <h4 className="mb-2 text-xs font-semibold text-muted-foreground">{title}</h4>
       <div className="flex flex-col gap-1.5">{children}</div>
     </div>
   );
@@ -202,7 +199,6 @@ function Filters({ params, update }: { params: URLSearchParams; update: (fn: (p:
   const paperLocations = usePaperLocations();
   const tags = useTags();
   const correspondents = useCorrespondents();
-  const series = useSeriesList();
   const [tagFilter, setTagFilter] = useState("");
 
   const toggle = (key: string, value: string) => (checked: boolean) =>
@@ -372,18 +368,6 @@ function Filters({ params, update }: { params: URLSearchParams; update: (fn: (p:
             ))}
         </Select>
       </Section>
-      {(series.data?.length ?? 0) > 0 && (
-        <Section title="Series">
-          <Select value={params.get("series") ?? ""} onChange={(e) => setOne("series", e.target.value)}>
-            <option value="">Any series</option>
-            {series.data?.map((s) => (
-              <option key={s.id} value={s.id}>
-                {s.name}
-              </option>
-            ))}
-          </Select>
-        </Section>
-      )}
       <Section title="Document date">
         <DateRange from={params.get("date_from")} to={params.get("date_to")} onChange={(f, t) => update((p) => setRange(p, "date", f, t))} />
       </Section>

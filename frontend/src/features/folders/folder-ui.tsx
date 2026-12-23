@@ -88,11 +88,14 @@ export function MoveToFolderDialog({
   open,
   onOpenChange,
   onMoved,
+  onPick,
 }: {
   ids: string[];
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onMoved?: () => void;
+  /** Takes the chosen folder (null: unfiled) instead of the plain move. */
+  onPick?: (folderId: number | null) => void;
 }) {
   const folders = useFolders();
   const qc = useQueryClient();
@@ -105,7 +108,13 @@ export function MoveToFolderDialog({
   const visible = needle ? all.filter((f) => f.path.toLowerCase().includes(needle)) : all;
   const exact = all.some((f) => f.path.toLowerCase().replaceAll(" / ", "/") === needle.replace(/\s*\/\s*/g, "/"));
 
-  const finish = (folderId: number | null, label: string) =>
+  const finish = (folderId: number | null, label: string) => {
+    if (onPick) {
+      onPick(folderId);
+      onOpenChange(false);
+      setSearch("");
+      return;
+    }
     move.mutate(
       { ids, folderId, label },
       {
@@ -116,6 +125,7 @@ export function MoveToFolderDialog({
         },
       },
     );
+  };
 
   const createAndMove = async () => {
     setCreating(true);

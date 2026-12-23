@@ -1,12 +1,13 @@
 """Automatic document analysis (UC05–UC07).
 
-Combines, in order of strength: user match rules, the AI model's reading of
-the document (when switched on), known correspondents and the sender found in
-the text, the classifiers trained on the user's own corrections, and the
-built-in keyword knowledge. The classifiers come last for the correspondent:
-they compare words with other documents (the recipient's own address included),
-so they only decide when the document itself names no sender. Fields the user
-(or the scanner) set explicitly are never overwritten — automatic results are
+Combines, in order of strength: user match rules, what the user corrected on
+earlier documents like it (type and tags), the AI model's reading of the
+document (when switched on), known correspondents and the sender found in the
+text, the classifiers trained on the user's own corrections, and the built-in
+keyword knowledge. The classifiers come last for the correspondent: they
+compare words with other documents (the recipient's own address included), so
+they only decide when the document itself names no sender. Fields the user (or
+the scanner) set explicitly are never overwritten — automatic results are
 always only a proposal.
 """
 
@@ -20,7 +21,7 @@ from dataclasses import dataclass, field
 from django.db import transaction
 from rapidfuzz import fuzz
 
-from apps.analysis import classifier, extraction, series, titles
+from apps.analysis import classifier, corrections, extraction, series, titles
 from apps.analysis.ai import ModelFields
 from apps.analysis.docling_fields import DetectedFields
 from apps.analysis.keywords import MIN_KEYWORD_HITS, TAG_KEYWORDS, TYPE_KEYWORDS
@@ -29,8 +30,9 @@ from apps.documents.models import Document, DocumentTag, Source
 from apps.processing.models import SystemState
 from apps.search import tokenizer
 from apps.search.index import compute_signature
+from apps.taxonomy import senders
 from apps.taxonomy.models import Correspondent, DocumentType, MatchRule, Series, Tag, TagAlias
-from apps.taxonomy.services import find_correspondent, find_tag, fold, resolve_or_create_tag
+from apps.taxonomy.services import find_tag, fold, resolve_or_create_tag
 
 logger = logging.getLogger(__name__)
 
@@ -71,7 +73,7 @@ def _can_set(document: Document, name: str) -> bool:
 def _match_known_correspondent(text: str, *, header_only: bool = False) -> Correspondent | None:
     header = _folded_text("\n".join(text.splitlines()[:HEADER_LINES]))
     body = "" if header_only else _folded_text(text)
-    best: tuple[int, Correspondent] | None = None
+    best: tuple[tuple[int, int], Correspondent] | None = None
     for corr in Correspondent.objects.all():
         for name in [corr.name, *corr.aliases]:
             needle = " ".join(tokenizer.fold(w) for w in tokenizer.words(name))
@@ -83,15 +85,14 @@ def _match_known_correspondent(text: str, *, header_only: bool = False) -> Corre
                 score = 3
             elif pattern.search(body):
                 score = 1
-            if score and (
-                best is None or score > best[0] or (score == best[0] and len(name) > len(best[1].name))
-            ):
-                best = (score, corr)
+            if score and (best is None or (score, len(needle)) > best[0]):
+                best = ((score, len(needle)), corr)
     return best[1] if best else None
 
 
-def _correspondent_from_sender(sender: str) -> Correspondent:
-    existing = find_correspondent(sender)
+def _correspondent_from_sender(sender: str, text: str = "") -> Correspondent:
+    sender = senders.full_name(sender, text)
+    existing = senders.resolve(sender, text)
     if existing:
         return existing
     folded = fold(sender)
@@ -105,14 +106,16 @@ def _choose_correspondent(
     analysis_text: str, signature: list[int], read_sender: str | None, model_sender: str | None
 ) -> Correspondent | None:
     """The sender the document itself names wins over guesses from similar documents."""
-    if model_sender and len(fold(model_sender)) <= 4:
-        # A bare logo such as "vrk": a known name in the letterhead is more precise.
-        read_sender, model_sender = model_sender, None
     if model_sender:
-        return _correspondent_from_sender(model_sender)
+        model_sender = senders.full_name(model_sender, analysis_text)
+        if len(fold(model_sender)) <= 4:
+            # A bare logo such as "vrk": a known name in the letterhead is more precise.
+            read_sender, model_sender = model_sender, None
+    if model_sender:
+        return _correspondent_from_sender(model_sender, analysis_text)
     corr = _match_known_correspondent(analysis_text, header_only=True)
     if corr is None and read_sender:
-        corr = _correspondent_from_sender(read_sender)
+        corr = _correspondent_from_sender(read_sender, analysis_text)
     if corr is None:
         corr = _match_known_correspondent(analysis_text)
     if corr is None:
@@ -178,10 +181,14 @@ def analyze(
                 analysis_text, signature, extracted.sender, model_sender
             )
 
-        # Document type: AI model > classifier > keywords > "other"
+        corrected = corrections.learned(document, set(signature))
+
+        # Document type: earlier corrections > AI model > classifier > keywords > "other"
         if _can_set(document, "document_type") and "document_type" not in ruled:
             doc_type = None
-            if model_fields and model_fields.document_type:
+            if corrected.document_type_id:
+                doc_type = DocumentType.objects.filter(pk=corrected.document_type_id).first()
+            if doc_type is None and model_fields and model_fields.document_type:
                 doc_type = DocumentType.objects.filter(slug=model_fields.document_type).first()
             pred = None if doc_type else classifier.predict("document_type", signature, min_probability=0.7)
             if pred:
@@ -205,7 +212,15 @@ def analyze(
 
         # Tags (never removes tags the user or scanner set)
         model_tags = model_fields.tags if model_fields else None
-        _apply_tags(document, signature, counts, rule_tags, result, model_tags)
+        _apply_tags(
+            document,
+            signature,
+            counts,
+            [*rule_tags, *Tag.objects.filter(pk__in=corrected.add_tags)],
+            result,
+            model_tags,
+            corrected.drop_tags,
+        )
 
         # Series
         if _can_set(document, "series"):
@@ -235,8 +250,10 @@ def _apply_tags(
     rule_tags: list[Tag],
     result: AnalysisResult,
     model_tags: list[str] | None = None,
+    unwanted: set[int] | None = None,
 ) -> None:
-    removed_by_user = set(document.field_sources.get("tags_removed", []))
+    """`unwanted`: tags the user took off earlier documents like this one."""
+    removed_by_user = set(document.field_sources.get("tags_removed", [])) | (unwanted or set())
     dismissed = set(
         (
             SystemState.objects.filter(key=DISMISSED_TAGS_KEY).values_list("value", flat=True).first() or {}
@@ -257,7 +274,7 @@ def _apply_tags(
                 found = resolve_or_create_tag(name, suggested=True)
             candidates.setdefault(found.pk, (found, 0.9))
         DocumentTag.objects.filter(document=document, source=Source.AUTO).exclude(
-            tag_id__in=list(candidates)
+            tag_id__in=set(candidates) - removed_by_user
         ).delete()
         _add_tags(document, candidates, removed_by_user, result)
         return

@@ -60,7 +60,6 @@ class OverviewOut(Schema):
     failed: int
     processing: int
     waiting_for_storage: int
-    series_suggestions: int
     suggested_tags: int
     paper_pending: int  # paper originals not put away yet
 
@@ -236,7 +235,6 @@ def overview(request: HttpRequest) -> OverviewOut:
             "id", filter=Q(processing_state__in=[Document.State.PENDING, Document.State.RUNNING])
         ),
         waiting=Count("id", filter=Q(processing_error__startswith="Waiting for storage")),
-        suggestions=Count("id", filter=Q(series_suggestion__isnull=False)),
     )
     return OverviewOut(
         total=agg["total"],
@@ -247,7 +245,6 @@ def overview(request: HttpRequest) -> OverviewOut:
         failed=agg["failed"],
         processing=agg["processing"],
         waiting_for_storage=agg["waiting"],
-        series_suggestions=agg["suggestions"],
         suggested_tags=Tag.objects.filter(is_suggested=True).count(),
         paper_pending=pending_paper().count(),
     )

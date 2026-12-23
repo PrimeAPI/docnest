@@ -425,7 +425,7 @@ function item(
   return {
     id: doc.id,
     title: doc.title,
-    detail: [doc.correspondent, doc.document_date && formatDate(doc.document_date)].filter(Boolean).join(" · "),
+    detail: [doc.correspondent, doc.document_date && formatDate(doc.document_date)].filter(Boolean).join(", "),
     control: (
       <Select
         value={at}

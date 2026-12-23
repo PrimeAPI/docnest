@@ -26,7 +26,6 @@ import {
   useCorrespondents,
   useDocument,
   useInvalidateDocuments,
-  useSeriesList,
   useTags,
   useTypes,
 } from "@/api/queries";
@@ -37,7 +36,7 @@ import { EmptyState, ErrorNote, Kbd, Spinner } from "@/components/ui/misc";
 import { TagChip } from "@/features/documents/document-row";
 import { DocumentViewer } from "@/features/documents/document-viewer";
 import { FolderSelect } from "@/features/folders/folder-ui";
-import { FilingTarget, useDecideFiling } from "@/features/folders/inbox-filing";
+import { FilingTarget } from "@/features/folders/inbox-filing";
 import { cn } from "@/lib/utils";
 
 type Status = "new" | "todo" | "done";
@@ -48,8 +47,8 @@ type Draft = {
   sender: string;
   typeId: number | null;
   folderId: number | null;
+  asSuggested: boolean; // file it where DocNest suggests
   tags: string[];
-  seriesId: number | null;
   status: Status;
   important: boolean;
 };
@@ -61,8 +60,8 @@ function draftFrom(doc: DocumentDetail, statusOnSave: Status): Draft {
     sender: doc.correspondent?.name ?? "",
     typeId: doc.document_type?.id ?? null,
     folderId: doc.folder?.id ?? null,
+    asSuggested: doc.filing_suggestion !== null,
     tags: doc.tags.map((t) => t.name),
-    seriesId: doc.series?.id ?? null,
     status: doc.status === "new" ? statusOnSave : (doc.status as Status),
     important: doc.is_important,
   };
@@ -298,22 +297,6 @@ function ReviewWorkspace({
   useEffect(() => titleRef.current?.focus(), []);
 
   const set = <K extends keyof Draft>(key: K, value: Draft[K]) => setDraft((d) => ({ ...d, [key]: value }));
-  const decide = useDecideFiling();
-  // Approving moves the document at once; the draft follows, so saving does not move it back.
-  const fileAsSuggested = () =>
-    decide.mutate(
-      { ids: [doc.id], action: "accept" },
-      {
-        onSuccess: async () => {
-          const fresh = await call(() =>
-            client.GET("/api/v1/documents/{doc_id}", { params: { path: { doc_id: doc.id } } }),
-          );
-          const folderId = fresh.folder?.id ?? null;
-          setInitial((d) => ({ ...d, folderId }));
-          setDraft((d) => ({ ...d, folderId }));
-        },
-      },
-    );
   // The status choice is a preference, not an edit — ignore it for "unsaved changes".
   const dirty = JSON.stringify({ ...draft, status: "" }) !== JSON.stringify({ ...initial, status: "" });
 
@@ -334,7 +317,7 @@ function ReviewWorkspace({
       }
     }
     if (draft.typeId !== null && draft.typeId !== (doc.document_type?.id ?? null)) p.document_type_id = draft.typeId;
-    if (draft.folderId !== (doc.folder?.id ?? null)) {
+    if (!draft.asSuggested && draft.folderId !== (doc.folder?.id ?? null)) {
       if (draft.folderId === null) p.clear_folder = true;
       else p.folder_id = draft.folderId;
     }
@@ -345,10 +328,6 @@ function ReviewWorkspace({
       p.tag_ids = [];
       p.tag_names = draft.tags;
     }
-    if (draft.seriesId !== (doc.series?.id ?? null)) {
-      if (draft.seriesId === null) p.clear_series = true;
-      else p.series_id = draft.seriesId;
-    }
     if (draft.status !== doc.status) p.status = draft.status;
     if (draft.important !== doc.is_important) p.is_important = draft.important;
     return p;
@@ -358,6 +337,11 @@ function ReviewWorkspace({
     if (saving) return;
     setSaving(true);
     try {
+      if (draft.asSuggested && doc.filing_suggestion) {
+        await call(() => client.POST("/api/v1/filing/inbox/decide", { body: { ids: [doc.id], action: "accept" } }));
+        qc.invalidateQueries({ queryKey: ["inbox-filing"] });
+        invalidate();
+      }
       const patch = buildPatch();
       if (Object.keys(patch).length) {
         await call(() =>
@@ -454,8 +438,6 @@ function ReviewWorkspace({
             draft={draft}
             set={set}
             titleRef={titleRef}
-            onFileAsSuggested={fileAsSuggested}
-            filing={decide.isPending}
           />
         </div>
         <div className="border-t bg-card p-4">
@@ -617,20 +599,15 @@ function ReviewForm({
   draft,
   set,
   titleRef,
-  onFileAsSuggested,
-  filing,
 }: {
   doc: DocumentDetail;
   draft: Draft;
   set: <K extends keyof Draft>(key: K, value: Draft[K]) => void;
   titleRef: React.RefObject<HTMLInputElement | null>;
-  onFileAsSuggested: () => void;
-  filing: boolean;
 }) {
   const types = useTypes();
   const correspondents = useCorrespondents();
   const tags = useTags();
-  const series = useSeriesList();
   const [tagInput, setTagInput] = useState("");
 
   const addTag = () => {
@@ -682,32 +659,34 @@ function ReviewForm({
           </Select>
         </FormField>
       </div>
-      <div className="grid grid-cols-2 gap-3">
+      <div className="flex flex-col gap-4">
         <FormField label="Folder" htmlFor="review-folder">
-          <FolderSelect id="review-folder" value={draft.folderId} onChange={(id) => set("folderId", id)} />
-          {doc.filing_suggestion && draft.folderId === (doc.folder?.id ?? null) && (
-            <div className="mt-1 flex flex-wrap items-center gap-2 text-xs">
-              <span className="text-muted-foreground">Suggested:</span>
+          {draft.asSuggested && doc.filing_suggestion ? (
+            <div className="rounded-md border border-tab-border bg-tab px-2 py-1.5 text-sm text-tab-foreground">
               <FilingTarget anchorPath={doc.filing_suggestion.anchor_path} names={doc.filing_suggestion.new} />
-              <Button size="sm" variant="outline" className="h-6 px-2 text-xs" disabled={filing} onClick={onFileAsSuggested}>
-                <Check /> Use
-              </Button>
+              <button
+                type="button"
+                id="review-folder"
+                className="mt-1 cursor-pointer text-xs underline"
+                onClick={() => set("asSuggested", false)}
+              >
+                Another folder
+              </button>
             </div>
+          ) : (
+            <>
+              <FolderSelect id="review-folder" value={draft.folderId} onChange={(id) => set("folderId", id)} />
+              {doc.filing_suggestion && (
+                <button
+                  type="button"
+                  className="cursor-pointer self-start text-xs text-primary underline"
+                  onClick={() => set("asSuggested", true)}
+                >
+                  Use the suggestion
+                </button>
+              )}
+            </>
           )}
-        </FormField>
-        <FormField label="Series" htmlFor="review-series">
-          <Select
-            id="review-series"
-            value={draft.seriesId ?? ""}
-            onChange={(e) => set("seriesId", e.target.value ? Number(e.target.value) : null)}
-          >
-            <option value="">None</option>
-            {series.data?.map((s) => (
-              <option key={s.id} value={s.id}>
-                {s.name}
-              </option>
-            ))}
-          </Select>
         </FormField>
       </div>
       <FormField label="Tags" htmlFor="review-tag">
@@ -756,7 +735,7 @@ function ReviewForm({
         <Star className={cn("size-4", draft.important && "fill-amber-400 text-amber-400")} /> Important
       </label>
       <div className="rounded-md border bg-muted/40 p-3 text-xs">
-        <div className="mb-1 font-semibold uppercase tracking-wide text-muted-foreground">Detected data</div>
+        <div className="mb-1 font-semibold">Detected data</div>
         {extracted.total_amount || Object.keys((extracted.references ?? {}) as object).length > 0 ? (
           <>
             {extracted.total_amount ? <div>Amount: {String(extracted.total_amount)}</div> : null}

@@ -185,7 +185,7 @@ export function ReprocessDialog({
             checked={analyze}
             onChange={(on) => toggle("analyze", on)}
             label="Analysis"
-            hint="Sender, title, date, type, tags and series from the recognised text."
+            hint="Sender, title, date, type and tags from the recognised text."
           >
             <div className="grid gap-1.5">
               <Label htmlFor="reprocess-model">Read by</Label>

@@ -165,19 +165,13 @@ export function DocumentRow({
         <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
           <StatusBadge doc={doc} />
           {doc.correspondent && <span className="font-medium text-foreground/80">{doc.correspondent.name}</span>}
-          {doc.document_type && <span>· {doc.document_type.name}</span>}
+          {doc.document_type && <span>{doc.document_type.name}</span>}
           {showFolder && doc.folder && (
             <span className="inline-flex items-center gap-1" title={doc.folder.path}>
-              · <Folder className="size-3" /> {doc.folder.name}
+              <Folder className="size-3" /> {doc.folder.name}
             </span>
           )}
-          {doc.document_date && <span>· {formatDate(doc.document_date)}</span>}
-          {doc.series && (
-            <span className="inline-flex items-center gap-1">
-              · <Layers className="size-3" /> {doc.series.name}
-              {doc.period_label && ` (${doc.period_label})`}
-            </span>
-          )}
+          {doc.document_date && <span>{formatDate(doc.document_date)}</span>}
           {doc.tags.map((t) => (
             <TagChip key={t.id} name={t.name} color={t.color} />
           ))}
@@ -248,27 +242,30 @@ export function BulkBar({ ids, onClear }: { ids: string[]; onClear: () => void }
         <Button size="sm" variant="outline" onClick={() => run("status_todo")}>
           Todo
         </Button>
-        <Button size="sm" variant="outline" onClick={() => run("mark_read")}>
-          Mark read
-        </Button>
-        <Button size="sm" variant="outline" onClick={() => run("important")}>
-          <Star /> Important
-        </Button>
         <MoveButton ids={ids} onMoved={onClear} />
         <SuggestFilingButton ids={ids} onDone={onClear} />
         <AssistantButton ids={ids} scope={`${ids.length} selected document${ids.length === 1 ? "" : "s"}`} onDone={onClear} />
-        <Button
-          size="sm"
-          variant="outline"
-          onClick={() => setPagesOpen(true)}
-          disabled={ids.length > 50}
-          title="Merge these documents, or move pages between them — the originals stay untouched"
-        >
-          <Layers /> Pages
-        </Button>
-        <Button size="sm" variant="outline" onClick={() => setReprocessOpen(true)}>
-          <RefreshCw /> Reprocess…
-        </Button>
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button size="sm" variant="outline">
+              <MoreHorizontal /> More
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent>
+            <DropdownMenuItem onSelect={() => run("important")}>
+              <Star /> Important
+            </DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => run("mark_read")}>
+              <Check /> Mark read
+            </DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => setPagesOpen(true)} disabled={ids.length > 50}>
+              <Layers /> Merge or move pages…
+            </DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => setReprocessOpen(true)}>
+              <RefreshCw /> Reprocess…
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
         <Button size="sm" variant="ghost" onClick={onClear}>
           Clear
         </Button>
