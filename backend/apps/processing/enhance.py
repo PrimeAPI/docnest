@@ -816,6 +816,7 @@ def despeckle(array: np.ndarray, dpi: float, strength: Strength, paper: float) -
     grey = array if array.ndim == 2 else cv2.cvtColor(array, cv2.COLOR_RGB2GRAY)
     ink = (grey < paper - 80).astype(np.uint8)
     count, labels, stats, _ = cv2.connectedComponentsWithStats(ink, connectivity=8)
+    labels = np.asarray(labels, dtype=np.int32)  # already int32; the stubs say "any number"
     if count <= 1:
         return array, 0
     max_area = max(1, round(speck * (dpi / 300) ** 2))

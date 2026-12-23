@@ -22,8 +22,8 @@ from typing import Any
 
 from docling.datamodel.pipeline_options import OcrMode, TesseractCliOcrOptions
 from docling.models.stages.ocr.tesseract_ocr_cli_model import TesseractOcrCliModel
-from docling.models.stages.ocr.tesseract_utils import tesseract_box_to_bounding_rectangle
 from docling.pipeline.standard_pdf_pipeline import StandardPdfPipeline
+from docling.utils.orientation import ocr_box_to_bounding_rectangle
 from docling_core.types.doc import BoundingBox, CoordOrigin, DocItemLabel
 from docling_core.types.doc.page import TextCell
 
@@ -140,7 +140,7 @@ class RegionRescueTesseractOcrModel(TesseractOcrCliModel):
         cells = []
         for text, conf, row in words:
             left, top = float(row["left"]), float(row["top"])
-            rect = tesseract_box_to_bounding_rectangle(
+            rect = ocr_box_to_bounding_rectangle(
                 BoundingBox(
                     l=left,
                     t=top,

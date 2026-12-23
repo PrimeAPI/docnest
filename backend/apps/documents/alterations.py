@@ -140,8 +140,8 @@ def _build_pdf(outputs: Output, archives: dict[str, Path], target: Path) -> None
         out.save(target)
     finally:
         out.close()
-        for pdf in opened.values():
-            pdf.close()
+        for archive in opened.values():
+            archive.close()
 
 
 def _new_document(
