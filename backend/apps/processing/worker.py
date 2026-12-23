@@ -37,6 +37,7 @@ from apps.transfer import state as transfer
 
 logger = logging.getLogger("docnest.worker")
 
+NEVER = float("-inf")  # not 0: the clock starts at 0 when the computer does
 HEALTHCHECK_INTERVAL = 600
 TRAIN_INTERVAL = 120
 CLEANUP_INTERVAL = 3600
@@ -70,11 +71,11 @@ class Worker:
         self.worker_id = f"{socket.gethostname()}-{os.getpid()}"
         self.stopping = False
         self.isolate_documents = not settings.TESTING if isolate_documents is None else isolate_documents
-        self._last_health = 0.0
-        self._last_train = 0.0
-        self._last_heartbeat = 0.0
-        self._last_cleanup = 0.0
-        self._last_mail = 0.0
+        self._last_health = NEVER
+        self._last_train = NEVER
+        self._last_heartbeat = NEVER
+        self._last_cleanup = NEVER
+        self._last_mail = NEVER
         self._listen_conn: psycopg.Connection | None = None
 
     # -- lifecycle

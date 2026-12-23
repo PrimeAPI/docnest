@@ -9,7 +9,7 @@ from django.utils import timezone
 
 from apps.processing import pipeline
 from apps.processing.models import Job
-from apps.processing.worker import Worker
+from apps.processing.worker import NEVER, Worker
 from apps.storage import backup
 from apps.storage.backends import StorageAuthError
 
@@ -73,16 +73,25 @@ def test_worker_schedules_and_runs_one_backup(isolated_dirs):
     worker = Worker()
     worker.check_storage = lambda: None  # type: ignore[method-assign]
     worker.periodic()
-    worker._last_health = 0
+    worker._last_health = NEVER
     worker.periodic()  # already queued: no duplicate
     assert Job.objects.filter(kind=Job.Kind.BACKUP_DATABASE).count() == 1
 
     assert worker.run_until_empty() == 1
     assert Job.objects.get(kind=Job.Kind.BACKUP_DATABASE).state == Job.State.DONE
     assert len(stored_backups(isolated_dirs / "storage")) == 1
-    worker._last_health = 0
+    worker._last_health = NEVER
     worker.periodic()
     assert not Job.objects.filter(state=Job.State.QUEUED).exists()  # not due again yet
+
+
+def test_backup_is_scheduled_right_after_the_computer_started(monkeypatch):
+    # The clock the worker measures its intervals with counts from the start of the computer.
+    monkeypatch.setattr("apps.processing.worker.time.monotonic", lambda: 60.0)
+    worker = Worker()
+    worker.check_storage = lambda: None  # type: ignore[method-assign]
+    worker.periodic()
+    assert Job.objects.filter(kind=Job.Kind.BACKUP_DATABASE).count() == 1
 
 
 def test_worker_defers_backup_while_storage_needs_login(monkeypatch):
